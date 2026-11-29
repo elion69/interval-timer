@@ -101,6 +101,10 @@ test('phases advance from the timestamp and skip trailing rest', () => {
   assert.equal(timer.getSnapshot().totalRemainingMs, 0);
   assert.deepEqual(phases, ['warmup:0', 'work:1', 'rest:1', 'work:2']);
   assert.equal(cues.at(-1), 'complete');
+  const finished = cues.length;
+  advance(30_000);
+  assert.equal(cues.length, finished);
+  assert.equal(cues.filter((cue) => cue === 'complete').length, 1);
   timer.destroy();
 });
 
@@ -148,8 +152,9 @@ test('countdown beeps on the last three seconds and completes once', () => {
   advance(1_000);
   advance(1_000);
   assert.deepEqual(cues, ['phase:countdown:1', 'tick:3', 'tick:2', 'tick:1', 'complete']);
-  advance(5_000);
-  assert.equal(cues.filter((cue) => cue === 'complete').length, 1);
+  const finished = cues.length;
+  for (let i = 0; i < 5; i++) advance(1_000);
+  assert.deepEqual(cues.slice(finished), []);
   timer.destroy();
 });
 
@@ -256,11 +261,22 @@ test('a countdown counts up after zero until it is reset', () => {
   assert.equal(snap.overtimeMs, 42_000);
   assert.equal(snap.totalRemainingMs, 0);
   assert.equal(cues.filter((cue) => cue === 'complete').length, 1);
+  const during = cues.length;
+  timer.pause();
+  advance(3_000);
+  timer.resume();
+  for (let i = 0; i < 4; i++) advance(1_000);
+  assert.equal(cues.length, during);
   timer.restart();
   snap = timer.getSnapshot();
   assert.equal(snap.status, 'idle');
   assert.equal(snap.overtimeMs, 0);
   assert.equal(snap.phase.remainingMs, 10_000);
+  timer.start();
+  advance(10_000);
+  assert.equal(cues.filter((cue) => cue === 'complete').length, 2);
+  advance(3_000);
+  assert.equal(cues.filter((cue) => cue === 'complete').length, 2);
   timer.destroy();
 });
 

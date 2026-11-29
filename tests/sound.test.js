@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { planCue } from '../src/timer/audio.js';
+import { planCue, createEndGate, scheduleElapsed } from '../src/timer/audio.js';
 import { roundPhrase } from '../src/timer/voice.js';
 import { DEFAULT_PREFS, normalizePrefs } from '../src/timer/prefs.js';
 import { normalizeSaved } from '../src/timer/storage.js';
@@ -62,6 +62,29 @@ test('prefs are cleaned and survive a save round-trip', () => {
   assert.equal(saved.prefs.countdownStyle, 'voice');
   assert.equal(normalizeSaved({ prefs: { voiceCountdown: false } }).prefs.countdownStyle, 'clicks');
   assert.deepEqual(normalizeSaved(null).prefs, { ...DEFAULT_PREFS });
+});
+
+test('overtime ticks are silent, and the finish sounds once until reset or a new start', () => {
+  assert.deepEqual(planCue({ kind: 'tick', second: 3, phase: { type: 'overtime' } }), []);
+  assert.deepEqual(planCue({ kind: 'tick', second: 1, phase: { type: 'overtime' } }, { prefs: { ...DEFAULT_PREFS, countdownStyle: 'clicks' } }), []);
+  const finish = planCue({ kind: 'complete', phase: { type: 'overtime' } });
+  assert.deepEqual(finish.map((a) => a.type), ['finish', 'say']);
+
+  const gate = createEndGate();
+  const overtime = { status: 'running', phase: { type: 'overtime' }, totalElapsedMs: 60_000, overtimeMs: 5_000 };
+  assert.equal(gate.claim('t1'), true);
+  assert.equal(gate.claim('t1'), false);
+  gate.observe('t1', { ...overtime, status: 'paused', overtimeMs: 8_000 });
+  assert.equal(gate.has('t1'), true);
+  gate.observe('t1', overtime);
+  assert.equal(gate.has('t1'), true);
+  gate.observe('t1', { status: 'idle', phase: { type: 'countdown' }, totalElapsedMs: 0, overtimeMs: 0 });
+  assert.equal(gate.has('t1'), false);
+  assert.equal(gate.claim('t1'), true);
+  gate.observe('t1', { status: 'running', phase: { type: 'countdown' }, totalElapsedMs: 0, overtimeMs: 0 });
+  assert.equal(gate.has('t1'), false);
+  assert.equal(scheduleElapsed(overtime), 65_000);
+  assert.equal(scheduleElapsed({ totalElapsedMs: 12_000, phase: { type: 'countdown' } }), 12_000);
 });
 
 test('clicks + round call with no bell: only the voice says the round', () => {

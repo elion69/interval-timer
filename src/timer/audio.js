@@ -74,6 +74,8 @@ export function planCue(cue, { primary = true, rounds = null, prefs = DEFAULT_PR
   if (!primary) return [{ type: 'legacy' }];
   const p = normalizePrefs(prefs);
   if (cue.kind === 'tick') {
+    // Overtime count-up is silent: no 3-2-1, no beep, no voice.
+    if (cue.phase?.type === 'overtime') return [];
     const last = cue.second === 1;
     if (p.countdownStyle === 'off') return [];
     if (p.countdownStyle === 'voice') return [{ type: 'say', text: String(cue.second), interrupt: true, fallbackTick: true, last }];
@@ -111,6 +113,48 @@ export function clipKey(text) {
 }
 
 export const CLIP_KEYS = ['n1', 'n2', 'n3', 'last', 'done', ...Array.from({ length: 100 }, (_, i) => `r${i + 1}`)];
+
+/**
+ * The end chime and "Done" may sound once per run. The flag clears only when
+ * that timer is reset or started again — pause, resume, and overtime do not.
+ */
+export function createEndGate() {
+  const played = new Set();
+  const keyOf = (id) => id || '_';
+  return {
+    has(id) {
+      return played.has(keyOf(id));
+    },
+    /** @returns {boolean} true the first time this run's ending is allowed to sound */
+    claim(id) {
+      const key = keyOf(id);
+      if (played.has(key)) return false;
+      played.add(key);
+      return true;
+    },
+    /**
+     * Clear the flag for a reset (idle) or a brand-new start (back near zero,
+     * and not already counting overtime).
+     */
+    observe(id, snap) {
+      if (!snap) return;
+      const key = keyOf(id);
+      if (snap.status === 'idle') {
+        played.delete(key);
+        return;
+      }
+      const overtime = snap.phase?.type === 'overtime' || (snap.overtimeMs || 0) > 0;
+      if (!overtime && (snap.totalElapsedMs || 0) < 500) played.delete(key);
+    },
+  };
+}
+
+/** Timeline position that keeps moving during overtime, so the scheduler does not rewind to the alarm. */
+export function scheduleElapsed(snap) {
+  const base = Math.max(0, snap?.totalElapsedMs || 0);
+  if (snap?.phase?.type === 'overtime') return base + Math.max(0, snap.overtimeMs || 0);
+  return base;
+}
 
 function vibrate(pattern) {
   try {
@@ -176,6 +220,7 @@ export function createAlerts(initialPrefs = DEFAULT_PREFS) {
   let keepAlive = null;
   let wantAlive = false;
   const voice = createVoice();
+  const endGate = createEndGate();
 
   /* ---- Recorded voice (female, made with Piper) ----
    * Small Opus clips decoded into Web Audio buffers, so the voice can be queued
@@ -335,17 +380,22 @@ export function createAlerts(initialPrefs = DEFAULT_PREFS) {
   };
 
   function syncSchedule(id, snap, { hidden = false, catchUp = true } = {}) {
+    endGate.observe(id, snap);
     lastSync = [id, snap, { hidden }, ctx ? ctx.currentTime : 0];
     if (!sound || !id || !snap || snap.status !== 'running' || snap.mode === 'stopwatch') {
       cancelSchedule();
       return;
     }
+    const overtime = snap.phase?.type === 'overtime';
+    // The alarm is already queued on the audio clock. Do not rebuild the schedule
+    // during count-up: a frozen elapsed time would replay the finish every second.
+    if (overtime && (endGate.has(id) || (snap.overtimeMs || 0) > 400)) return;
     const audio = context();
     if (!audio || audio.state !== 'running') {
       cancelSchedule();
       return;
     }
-    const elapsed = snap.totalElapsedMs;
+    const elapsed = scheduleElapsed(snap);
     const anchor = audio.currentTime - elapsed / 1000;
     const key = `${id}|${JSON.stringify(snap.config)}|${JSON.stringify({ ...prefs, volume: 0 })}|${hidden}|${clips.size}`;
     if (!sched || sched.key !== key || Math.abs(anchor - sched.anchor) > 0.15) {
@@ -363,6 +413,9 @@ export function createAlerts(initialPrefs = DEFAULT_PREFS) {
     const to = elapsed + HORIZON_MS;
     if (to <= sched.until) return;
     for (const event of cuesBetween(snap.config, sched.until, to)) {
+      if (overtime && event.cue.kind !== 'complete') continue;
+      if (event.cue.kind === 'complete' && endGate.has(id)) continue;
+      if (event.cue.kind === 'tick' && event.cue.phase?.type === 'overtime') continue;
       if (sched.buses.has(event.key)) continue;
       const when = Math.max(0, sched.anchor + event.at / 1000 - now);
       const node = audio.createGain();
@@ -383,6 +436,10 @@ export function createAlerts(initialPrefs = DEFAULT_PREFS) {
     const o = typeof opts === 'number' ? { voice: opts, primary: true } : opts;
     const voiceIndex = o.voice ?? 0;
     const primary = o.primary !== false;
+    const overtime = !!(o.overtime || cue?.phase?.type === 'overtime');
+    if (cue?.kind === 'tick' && overtime) return;
+    if (overtime && cue?.kind !== 'complete') return;
+    if (cue?.kind === 'complete' && !endGate.claim(o.id)) return;
     if (sound) {
       let actions = planCue(cue, { primary, rounds: o.rounds ?? null, prefs });
       if (primary && schedulerLive()) {

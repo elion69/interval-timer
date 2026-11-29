@@ -1340,7 +1340,14 @@ export function mountTimer(container, options = {}) {
     const rounds = session ? session.timer.getSnapshot().rounds : null;
     // Queue first, so a cue that is already on the audio clock isn't also played live.
     refreshSchedule();
-    alerts.play(cue, { voice, primary: id === rack.focusId, rounds, hidden: document.visibilityState === 'hidden' });
+    alerts.play(cue, {
+      id,
+      voice,
+      primary: id === rack.focusId,
+      rounds,
+      hidden: document.visibilityState === 'hidden',
+      overtime: cue?.phase?.type === 'overtime' || (session && session.timer.getSnapshot().phase.type === 'overtime'),
+    });
   });
   rack.on('phasechange', ({ id, snap }) => {
     if (id === rack.focusId) announce(snap);

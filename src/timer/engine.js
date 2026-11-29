@@ -183,6 +183,8 @@ export function createIntervalTimer(config, deps = {}) {
   let runStartedAt = null;
   let lastPhaseKey = null;
   let announcedTick = null;
+  // The end chime is one-shot. It arms again only on reset or a new start.
+  let endAnnounced = false;
   let lastElapsed = 0;
   let laps = [];
   let timerId = null;
@@ -329,9 +331,19 @@ export function createIntervalTimer(config, deps = {}) {
     disarm();
     const snap = getSnapshot();
     emit('complete', snap);
-    emit('cue', { kind: 'complete', phase: snap.phase });
+    cueComplete(snap);
     emit('change', snap);
     return snap;
+  }
+
+  function cueComplete(snap) {
+    if (endAnnounced) return;
+    endAnnounced = true;
+    emit('cue', { kind: 'complete', phase: snap.phase });
+  }
+
+  function allowEndAgain() {
+    endAnnounced = false;
   }
 
   function sync() {
@@ -351,7 +363,7 @@ export function createIntervalTimer(config, deps = {}) {
         const snap = snapshotFrom(plan.totalMs, phase);
         if (changed) {
           emit('phasechange', snap);
-          emit('cue', { kind: 'complete', phase: snap.phase });
+          cueComplete(snap);
         }
         const second = Math.floor(phase.elapsedMs / 1000);
         if (changed || second !== announcedTick) {
@@ -382,7 +394,9 @@ export function createIntervalTimer(config, deps = {}) {
         emit('phasechange', snap);
         emit('cue', { kind: 'phase', phase: snap.phase });
       }
-      if (status === 'running' && !phaseChanged) {
+      if (phase.type === 'overtime') {
+        // Count-up after zero has no per-second warnings.
+      } else if (status === 'running' && !phaseChanged) {
         const bucket = tickBucket(phase);
         if (bucket && bucket !== announcedTick) {
           announcedTick = bucket;
@@ -401,6 +415,7 @@ export function createIntervalTimer(config, deps = {}) {
 
   function start() {
     if (status === 'running') return getSnapshot();
+    if (status === 'idle' || status === 'complete') allowEndAgain();
     if (status === 'complete') {
       offsetMs = 0;
       runStartedAt = null;
@@ -437,6 +452,7 @@ export function createIntervalTimer(config, deps = {}) {
   }
 
   function restart() {
+    allowEndAgain();
     if (overtimeOn() && readElapsed() >= plan.totalMs && status !== 'idle') {
       const finished = getSnapshot();
       laps = [];
@@ -558,6 +574,7 @@ export function createIntervalTimer(config, deps = {}) {
     announcedTick = null;
     lastElapsed = 0;
     status = 'idle';
+    allowEndAgain();
     disarm();
     const snap = getSnapshot();
     emit('change', snap);
@@ -586,6 +603,7 @@ export function createIntervalTimer(config, deps = {}) {
         offsetMs = elapsed;
         lastPhaseKey = 'overtime';
         announcedTick = null;
+        endAnnounced = true;
         if (running) {
           status = 'running';
           runStartedAt = now();
