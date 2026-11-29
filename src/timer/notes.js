@@ -57,6 +57,7 @@ export function addHistoryEntry(record, store = globalThis.localStorage) {
     roundsDone: record.roundsDone ?? 0,
     roundsPlanned: record.roundsPlanned ?? null,
     completed: !!record.completed,
+    overtimeMs: Math.max(0, Math.round(record.overtimeMs || 0)),
   };
   const next = [entry, ...loadHistory(store)].slice(0, MAX_HISTORY);
   writeJson(store, HISTORY_KEY, next);

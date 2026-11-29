@@ -32,6 +32,7 @@ export function normalizeConfig(partial = {}, base = DEFAULT_CONFIG) {
     warmupMs: clampInt(merged.warmupMs, 0, 60 * 60 * 1000, 0),
     rounds: unlimited ? null : clampInt(merged.rounds, 1, 999, 1),
     durationMs: clampInt(merged.durationMs, 1000, MAX_MS, 60_000),
+    countdownOvertime: mode === 'countdown' ? merged.countdownOvertime !== false : false,
   };
 }
 
@@ -254,13 +255,39 @@ export function createIntervalTimer(config, deps = {}) {
       totalElapsedMs,
       totalRemainingMs: plan.limited ? Math.max(0, plan.totalMs - totalElapsedMs) : null,
       totalDurationMs: plan.totalMs,
+      overtimeMs: active.type === 'overtime' ? active.elapsedMs : 0,
       laps: laps.map((lap, index) => ({ n: index + 1, splitMs: lap.splitMs, totalMs: lap.totalMs })),
       config: { ...plan.config },
     };
   }
 
+  function overtimeOn() {
+    return plan.config.mode === 'countdown' && plan.config.countdownOvertime !== false;
+  }
+
+  function describeOvertime(elapsed) {
+    const overtimeMs = Math.max(0, elapsed - plan.totalMs);
+    const meta = PHASES.overtime;
+    return {
+      type: 'overtime',
+      label: meta.label,
+      color: meta.color,
+      round: 1,
+      index: 1,
+      durationMs: plan.totalMs,
+      elapsedMs: overtimeMs,
+      remainingMs: 0,
+      progress: 1,
+      startedAtElapsed: plan.totalMs,
+      endsAtElapsed: plan.totalMs,
+    };
+  }
+
   function getSnapshot() {
     const elapsed = readElapsed();
+    if (overtimeOn() && elapsed >= plan.totalMs && status !== 'idle') {
+      return snapshotFrom(plan.totalMs, describeOvertime(elapsed));
+    }
     if (status === 'complete' || (plan.limited && elapsed >= plan.totalMs && status !== 'idle' && status !== 'paused')) {
       return snapshotFrom(plan.limited ? plan.totalMs : elapsed, null);
     }
@@ -277,6 +304,13 @@ export function createIntervalTimer(config, deps = {}) {
   function arm(phase) {
     disarm();
     if (status !== 'running' || !phase) return;
+    if (phase.type === 'overtime') {
+      timerId = schedule(() => {
+        timerId = null;
+        sync();
+      }, 1000);
+      return;
+    }
     const rem = phase.remainingMs;
     let delay = rem > 3000 ? rem - 3000 : rem > 2000 ? rem - 2000 : rem > 1000 ? rem - 1000 : rem;
     delay = Math.max(0, Math.min(delay, WAKE_CAP_MS));
@@ -306,6 +340,27 @@ export function createIntervalTimer(config, deps = {}) {
     syncing = true;
     try {
       const elapsed = readElapsed();
+      if (plan.limited && elapsed >= plan.totalMs && overtimeOn()) {
+        lastElapsed = elapsed;
+        const phase = describeOvertime(elapsed);
+        const changed = lastPhaseKey !== 'overtime';
+        if (changed) {
+          lastPhaseKey = 'overtime';
+          announcedTick = null;
+        }
+        const snap = snapshotFrom(plan.totalMs, phase);
+        if (changed) {
+          emit('phasechange', snap);
+          emit('cue', { kind: 'complete', phase: snap.phase });
+        }
+        const second = Math.floor(phase.elapsedMs / 1000);
+        if (changed || second !== announcedTick) {
+          announcedTick = second;
+          emit('change', snap);
+        }
+        arm(phase);
+        return snap;
+      }
       if (plan.limited && elapsed >= plan.totalMs) {
         lastElapsed = plan.totalMs;
         return enterComplete();
@@ -382,6 +437,21 @@ export function createIntervalTimer(config, deps = {}) {
   }
 
   function restart() {
+    if (overtimeOn() && readElapsed() >= plan.totalMs && status !== 'idle') {
+      const finished = getSnapshot();
+      laps = [];
+      offsetMs = 0;
+      runStartedAt = null;
+      lastPhaseKey = null;
+      announcedTick = null;
+      lastElapsed = 0;
+      status = 'idle';
+      disarm();
+      emit('complete', finished);
+      const snap = getSnapshot();
+      emit('change', snap);
+      return snap;
+    }
     const keepRunning = status === 'running' && !plan.stopwatch;
     laps = [];
     offsetMs = 0;
@@ -404,6 +474,19 @@ export function createIntervalTimer(config, deps = {}) {
     if (!phase) return enterComplete();
     const target = phase.endsAtElapsed;
     if (plan.limited && target >= plan.totalMs) {
+      if (overtimeOn()) {
+        offsetMs = plan.totalMs;
+        lastElapsed = plan.totalMs;
+        if (status === 'running') {
+          runStartedAt = now();
+          sync();
+        } else {
+          lastPhaseKey = 'overtime';
+          const snap = getSnapshot();
+          emit('change', snap);
+        }
+        return getSnapshot();
+      }
       offsetMs = plan.totalMs;
       runStartedAt = null;
       return enterComplete();
@@ -499,6 +582,21 @@ export function createIntervalTimer(config, deps = {}) {
     lastElapsed = elapsed;
     disarm();
     if (plan.limited && elapsed >= plan.totalMs) {
+      if (overtimeOn()) {
+        offsetMs = elapsed;
+        lastPhaseKey = 'overtime';
+        announcedTick = null;
+        if (running) {
+          status = 'running';
+          runStartedAt = now();
+          arm(describeOvertime(elapsed));
+        } else {
+          status = 'paused';
+        }
+        const snap = getSnapshot();
+        emit('change', snap);
+        return snap;
+      }
       offsetMs = plan.totalMs;
       status = 'complete';
       lastPhaseKey = 'done';

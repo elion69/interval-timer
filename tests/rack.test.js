@@ -45,13 +45,16 @@ test('an interval and a countdown run on one clock without disturbing each other
   assert.equal(left.status, 'running');
   assert.equal(left.phase.type, 'work');
   assert.equal(left.phase.remainingMs, 10 * 60_000);
-  assert.equal(right.status, 'complete');
+  assert.equal(right.status, 'running');
+  assert.equal(right.phase.type, 'overtime');
+  assert.equal(right.overtimeMs, 0);
   assert.equal(right.totalRemainingMs, 0);
 
   interval.timer.pause();
   advance(60_000);
   assert.equal(interval.timer.getSnapshot().phase.remainingMs, 10 * 60_000);
-  assert.equal(countdown.timer.getSnapshot().status, 'complete');
+  assert.equal(countdown.timer.getSnapshot().status, 'running');
+  assert.equal(countdown.timer.getSnapshot().overtimeMs, 60_000);
 
   const voices = new Set(cues.map((cue) => cue.voice));
   assert.deepEqual([...voices].sort(), [0, 1]);

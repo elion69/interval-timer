@@ -95,3 +95,23 @@ test('works with the real rack and engine: a finished 2-round workout logs once'
   assert.equal(out[0].completed, true);
   assert.equal(out[0].active_s, 50);
 });
+
+test('countdown overtime keeps the timed length and notes the extra', () => {
+  const rack = fakeRack(); const out = []; const sessions = []; let t = 1800000000000;
+  createSessionLogger({
+    rack, log: (e) => out.push(e), onSession: (record) => sessions.push(record),
+    noteOf: () => 'breathwork', now: () => t, store: memStore(),
+  });
+  const running = { status: 'running', mode: 'countdown', round: 1, rounds: 1, config: { workMs: 60000 }, overtimeMs: 0, totalElapsedMs: 0 };
+  rack.emit('change', { id: 't1', snap: running });
+  t += 60000;
+  rack.emit('change', { id: 't1', snap: { ...running, totalElapsedMs: 60000 } });
+  t += 42000;
+  rack.emit('complete', { id: 't1', snap: { ...running, overtimeMs: 42000, totalElapsedMs: 60000 } });
+  assert.equal(out.length, 1);
+  assert.equal(out[0].active_s, 60);
+  assert.equal(out[0].overtime_s, 42);
+  assert.equal(out[0].note, 'breathwork');
+  assert.equal(sessions[0].overtimeMs, 42000);
+  assert.equal(sessions[0].endedMs - sessions[0].startedMs, 60000);
+});

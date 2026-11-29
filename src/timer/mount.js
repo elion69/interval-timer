@@ -124,10 +124,12 @@ export function mountTimer(container, options = {}) {
       <div class="go-laps" data-testid="laps" hidden></div>
       <div class="go-stack" data-testid="stack" hidden></div>
       <div class="go-note-box" data-testid="activity-note">
-        <label class="go-note-label" for="activity-note-input">Doing</label>
-        <input id="activity-note-input" class="go-note-input" data-testid="activity-note-input" maxlength="80" placeholder="stretching, breathwork…" enterkeyhint="done" autocomplete="off" aria-label="What you are doing">
-        <div class="go-note-chips" data-testid="activity-note-chips"></div>
-        <button type="button" class="go-note-history" data-testid="history-open">History</button>
+        <div class="go-note-line">
+          <input id="activity-note-input" class="go-note-input" data-testid="activity-note-input" maxlength="80" placeholder="Doing — stretching, breathwork…" enterkeyhint="done" autocomplete="off" aria-label="What you are doing">
+          <button type="button" class="go-note-recent" data-testid="notes-toggle" aria-expanded="false">Notes</button>
+          <button type="button" class="go-note-history" data-testid="history-open">History</button>
+        </div>
+        <div class="go-note-chips" data-testid="activity-note-chips" hidden></div>
       </div>
       <div class="go-controls">
         <button type="button" data-testid="restart" aria-label="Restart">${ICON.restart}</button>
@@ -269,6 +271,10 @@ export function mountTimer(container, options = {}) {
           <div class="go-switch-row go-pref-row">
             <span>Keep running with the screen off</span>
             <button type="button" class="go-switch" data-pref="keepAlive" data-testid="pref-keep-alive" role="switch" aria-checked="true" aria-label="Keep running with the screen off"><i></i></button>
+          </div>
+          <div class="go-switch-row go-pref-row">
+            <span>Count up after a countdown hits zero</span>
+            <button type="button" class="go-switch" data-pref="countdownOvertime" data-testid="pref-countdown-overtime" role="switch" aria-checked="true" aria-label="Count up after a countdown hits zero"><i></i></button>
           </div>
           <div class="go-switch-row go-pref-row">
             <span>Listen for remote starts in the background</span>
@@ -604,6 +610,9 @@ export function mountTimer(container, options = {}) {
     if (snap.mode === 'stopwatch') {
       totalEl.textContent = formatElapsedHMS(snap.totalElapsedMs);
       captionEl.textContent = 'elapsed';
+    } else if (snap.phase.type === 'overtime') {
+      totalEl.textContent = `+${formatHMS(snap.overtimeMs)}`;
+      captionEl.textContent = 'overtime';
     } else if (snap.mode === 'interval' && snap.rounds == null && snap.status !== 'idle') {
       totalEl.textContent = formatHMS(snap.totalElapsedMs);
       captionEl.textContent = 'elapsed';
@@ -632,6 +641,11 @@ export function mountTimer(container, options = {}) {
       fracEl.hidden = false;
       fracEl.textContent = `.${frac}`;
       phaseLabel.textContent = snap.status === 'paused' ? 'paused' : `lap ${snap.laps.length + 1}`;
+    } else if (snap.phase.type === 'overtime') {
+      fracEl.hidden = true;
+      fracEl.textContent = '';
+      phaseLabel.textContent = snap.status === 'paused' ? 'paused' : 'overtime';
+      phaseTime.textContent = `+${formatPhase(snap.overtimeMs)}`;
     } else {
       fracEl.hidden = true;
       fracEl.textContent = '';
@@ -640,6 +654,7 @@ export function mountTimer(container, options = {}) {
     }
     face.setAttribute('fill', snap.phase.color);
     center.classList.toggle('is-done', snap.phase.type === 'done');
+    center.classList.toggle('is-overtime', snap.phase.type === 'overtime');
     center.classList.toggle('is-dial', snap.mode === 'stopwatch');
     center.setAttribute('aria-label', snap.status === 'running' ? 'Pause' : snap.status === 'paused' ? 'Resume' : 'Start');
 
@@ -1429,7 +1444,10 @@ export function mountTimer(container, options = {}) {
       meta.className = 'go-history-meta';
       const seconds = Math.max(0, Math.round((entry.durationMs || 0) / 1000));
       const length = seconds < 60 ? `${seconds} sec` : `${Math.round(seconds / 60)} min`;
-      meta.textContent = `${formatWhen(entry.startedMs)} – ${formatWhen(entry.endedMs)} · ${length}${entry.label ? ` · ${entry.label}` : ''}`;
+      const overtime = entry.overtimeMs > 0
+        ? ` · overtime ${formatPhase(entry.overtimeMs).replace(/^0/, '')}`
+        : '';
+      meta.textContent = `${formatWhen(entry.startedMs)} – ${formatWhen(entry.endedMs)} · ${length}${overtime}${entry.label ? ` · ${entry.label}` : ''}`;
       const remove = document.createElement('button');
       remove.type = 'button';
       remove.className = 'go-history-delete';
@@ -1499,6 +1517,11 @@ export function mountTimer(container, options = {}) {
   }
 
   noteInput.addEventListener('input', () => setSeriesNote(rack.focusId, noteInput.value));
+  q('[data-testid="notes-toggle"]').addEventListener('click', () => {
+    const open = noteChips.hidden;
+    noteChips.hidden = !open;
+    q('[data-testid="notes-toggle"]').setAttribute('aria-expanded', String(open));
+  });
   q('[data-testid="history-open"]').addEventListener('click', () => {
     paintHistory();
     historyBackdrop.classList.add('is-open');
@@ -1581,6 +1604,14 @@ export function mountTimer(container, options = {}) {
 
   function setPref(patch) {
     alerts.setPrefs(patch);
+    if (patch.countdownOvertime !== undefined) {
+      for (const session of rack.list()) {
+        const snap = session.timer.getSnapshot();
+        if (snap.mode !== 'countdown' || snap.config.countdownOvertime === patch.countdownOvertime) continue;
+        if (snap.status === 'running' || snap.status === 'paused') continue;
+        session.timer.configure({ countdownOvertime: patch.countdownOvertime });
+      }
+    }
     keepAwake();
     refreshSchedule();
     paintSoundSheet();

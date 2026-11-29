@@ -6,6 +6,7 @@ export const PHASES = {
   rest: { label: 'rest', color: '#1EE08A' },
   warmup: { label: 'warm', color: '#FFAA1A' },
   countdown: { label: 'timer', color: '#00B3E6' },
+  overtime: { label: 'overtime', color: '#FFB020' },
   stopwatch: { label: 'stop', color: '#F4F4F5' },
   done: { label: 'done', color: '#F2F2F2' },
 };

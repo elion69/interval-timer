@@ -12,6 +12,7 @@ export const DEFAULT_PREFS = Object.freeze({
   volume: 0.85,
   keepAlive: true,
   remoteListen: true, // keep listening for Captain/Claude starts while the app is in the background
+  countdownOvertime: true,
 });
 
 export function normalizePrefs(prefs) {
@@ -27,5 +28,6 @@ export function normalizePrefs(prefs) {
     volume: Number.isFinite(volume) ? Math.min(1, Math.max(0, volume)) : DEFAULT_PREFS.volume,
     keepAlive: p.keepAlive !== undefined ? !!p.keepAlive : DEFAULT_PREFS.keepAlive,
     remoteListen: p.remoteListen !== undefined ? !!p.remoteListen : DEFAULT_PREFS.remoteListen,
+    countdownOvertime: p.countdownOvertime !== undefined ? !!p.countdownOvertime : DEFAULT_PREFS.countdownOvertime,
   };
 }

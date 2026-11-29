@@ -915,60 +915,76 @@ button, input { font-family: inherit; }
 .go-activity-row .go-presets-btn { height: 52px; font-size: 16px; }
 
 .go-note-box {
-  margin: 8px 16px 0;
+  margin: 4px 12px 0;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 4px;
 }
-.go-note-label {
-  font-size: 15px;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: #9a9a9a;
-}
+.go-timer[data-state="running"] .go-note-box { display: none; }
+.go-note-line { display: flex; gap: 6px; align-items: center; }
 .go-note-input {
-  width: 100%;
+  flex: 1;
+  min-width: 0;
   box-sizing: border-box;
-  min-height: 56px;
-  border-radius: 16px;
+  height: 36px;
+  min-height: 36px;
+  border-radius: 12px;
   border: 1px solid #3a3a3a;
   background: #141414;
   color: #fff;
-  font-size: 22px;
+  font-size: 16px;
   font-weight: 500;
-  padding: 12px 14px;
+  padding: 0 10px;
 }
 .go-note-input::placeholder { color: #777; font-weight: 400; }
-.go-note-chips { display: flex; flex-wrap: wrap; gap: 8px; }
-.go-note-chip, .go-note-history, .go-history-delete {
-  min-height: 48px;
+.go-note-chips {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 6px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.go-note-chips[hidden] { display: none; }
+.go-note-chip, .go-note-history, .go-note-recent, .go-history-delete {
+  flex: none;
+  height: 32px;
+  min-height: 32px;
   border-radius: 999px;
   border: 1px solid #2e2e2e;
   background: #1a1a1a;
   color: #fff;
-  font-size: 18px;
+  font-size: 14px;
   font-weight: 500;
-  padding: 8px 16px;
+  padding: 0 10px;
 }
-.go-note-history { align-self: flex-start; color: var(--chip); }
+.go-note-history, .go-note-recent { color: var(--chip); }
 .go-note-banner {
-  margin: 4px 18px 0;
+  margin: 0 16px;
   text-align: center;
-  font-size: clamp(26px, 7vw, 36px);
+  font-size: 16px;
   font-weight: 600;
   line-height: 1.2;
-  color: #fff;
+  color: #ffb020;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .go-note-banner[hidden] { display: none; }
+.go-face.is-overtime { color: #ffb020; }
 .go-row-note {
   grid-column: 1 / -1;
-  min-height: 48px;
+  height: 36px;
+  min-height: 36px;
   border-radius: 12px;
   border: 1px solid #2e2e2e;
   background: #101010;
   color: #fff;
-  font-size: 18px;
-  padding: 8px 12px;
+  font-size: 16px;
+  padding: 0 10px;
+}
+@media (max-height: 760px) {
+  .go-stage { width: min(74cqi, 48dvh, 320px); margin-top: 6px; }
+  .go-total { font-size: 40px; margin-top: 0; }
 }
 .go-history-list { display: flex; flex-direction: column; gap: 12px; margin-top: 8px; }
 .go-history-row {

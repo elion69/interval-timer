@@ -28,10 +28,10 @@ export function tokenIsFresh(settings, now = Date.now()) {
 }
 
 /** Private, free, no reminders, no guests. Times are the real start and end. */
-export function calendarEventBody({ note, startedMs, endedMs, tz = deviceTz() }) {
+export function calendarEventBody({ note, startedMs, endedMs, overtimeMs = 0, tz = deviceTz() }) {
   const start = Math.min(startedMs, endedMs);
   const end = Math.max(endedMs, start + 1000);
-  return {
+  const body = {
     summary: String(note || '').trim().slice(0, 80),
     start: { dateTime: localIso(start, tz) },
     end: { dateTime: localIso(end, tz) },
@@ -39,6 +39,13 @@ export function calendarEventBody({ note, startedMs, endedMs, tz = deviceTz() })
     transparency: 'transparent',
     reminders: { useDefault: false },
   };
+  if (overtimeMs > 0) {
+    const seconds = Math.round(overtimeMs / 1000);
+    const m = Math.floor(seconds / 60);
+    const s = seconds % 60;
+    body.description = `Overtime ${m}:${String(s).padStart(2, '0')}`;
+  }
+  return body;
 }
 
 export function loadCalendarQueue(store = globalThis.localStorage) {
@@ -58,6 +65,7 @@ export function enqueueCalendar(item, store = globalThis.localStorage) {
     note,
     startedMs: item.startedMs,
     endedMs: item.endedMs,
+    overtimeMs: Math.max(0, Math.round(item.overtimeMs || 0)),
   }];
   try { store?.setItem(CALENDAR_QUEUE_KEY, JSON.stringify(next)); } catch { /* ignore */ }
   return next;

@@ -16,7 +16,16 @@ export function createSessionLogger({ rack, log, labelOf = () => '', noteOf = ()
   }
 
   function brief(snap) {
-    return { mode: snap.mode, round: snap.round, rounds: snap.rounds, workMs: snap.config?.workMs, restMs: snap.config?.restMs, elapsed: snap.totalElapsedMs };
+    return {
+      mode: snap.mode,
+      round: snap.round,
+      rounds: snap.rounds,
+      workMs: snap.config?.workMs,
+      restMs: snap.config?.restMs,
+      elapsed: snap.totalElapsedMs,
+      overtimeMs: snap.overtimeMs || 0,
+      durationMs: snap.totalDurationMs,
+    };
   }
 
   function onChange({ id, snap }) {
@@ -24,10 +33,13 @@ export function createSessionLogger({ rack, log, labelOf = () => '', noteOf = ()
     const s = open.get(id);
     if (snap.status === 'running') {
       if (!s) open.set(id, { startedMs: t, startElapsed: snap.totalElapsedMs ?? null, pausedMs: 0, pauseStart: null, label: labelOf(id), last: brief(snap) });
-      else {
-        if (s.pauseStart != null) { s.pausedMs += t - s.pauseStart; s.pauseStart = null; }
-        s.last = brief(snap);
+      else if (s.pauseStart != null) { s.pausedMs += t - s.pauseStart; s.pauseStart = null; }
+      const cur = open.get(id);
+      if ((snap.overtimeMs || 0) > 0 && cur.alarmMs == null) {
+        cur.pausedBeforeAlarm = cur.pausedMs;
+        cur.alarmMs = t - snap.overtimeMs;
       }
+      cur.last = brief(snap);
       save();
     } else if (snap.status === 'paused') {
       if (s && s.pauseStart == null) { s.pauseStart = t; s.last = brief(snap); save(); }
@@ -39,6 +51,10 @@ export function createSessionLogger({ rack, log, labelOf = () => '', noteOf = ()
   function onComplete({ id, snap }) {
     const s = open.get(id);
     if (!s) return;
+    if (s.alarmMs == null && (snap.overtimeMs || 0) > 0) {
+      s.pausedBeforeAlarm = s.pausedMs;
+      s.alarmMs = now() - snap.overtimeMs;
+    }
     s.last = brief(snap);
     finish(id, s, now(), true);
   }
@@ -47,21 +63,28 @@ export function createSessionLogger({ rack, log, labelOf = () => '', noteOf = ()
     open.delete(id);
     save();
     if (s.pauseStart != null) s.pausedMs += t - s.pauseStart;
+    const overtimeMs = s.alarmMs != null
+      ? Math.max(0, t - s.alarmMs - Math.max(0, s.pausedMs - (s.pausedBeforeAlarm || 0)))
+      : 0;
     // A finished workout ends when the timer's own clock says so, even if the phone noticed late (screen off).
+    // Overtime keeps the real stop time so the extra minutes are not trimmed off.
     const l0 = s.last || {};
-    if (completed && l0.elapsed != null && s.startElapsed != null) {
+    if (!s.alarmMs && completed && l0.elapsed != null && s.startElapsed != null) {
       t = Math.min(t, s.startedMs + s.pausedMs + Math.max(0, l0.elapsed - s.startElapsed));
     }
-    const activeS = (t - s.startedMs - s.pausedMs) / 1000;
     const l = s.last || {};
+    const endedMs = s.alarmMs || t;
+    const pausedForTimed = s.alarmMs != null ? (s.pausedBeforeAlarm || 0) : s.pausedMs;
+    const activeS = Math.max(0, (endedMs - s.startedMs - pausedForTimed) / 1000);
     const note = String(noteOf(id) || '').trim().slice(0, 80);
     const record = {
       timerId: id,
       note,
       startedMs: s.startedMs,
-      endedMs: t,
-      pausedMs: s.pausedMs,
+      endedMs,
+      pausedMs: pausedForTimed,
       activeS,
+      overtimeMs,
       completed,
       label: labelOf(id) || s.label || l.mode || '',
       mode: l.mode,
@@ -83,7 +106,10 @@ export function createSessionLogger({ rack, log, labelOf = () => '', noteOf = ()
       completed,
       workS: record.workS,
       restS: record.restS,
-      extra: note ? { note } : {},
+      extra: {
+        ...(note ? { note } : {}),
+        ...(overtimeMs > 0 ? { overtime_s: Math.round(overtimeMs / 1000) } : {}),
+      },
     }));
   }
 

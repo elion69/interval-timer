@@ -235,10 +235,32 @@ test('restore continues from a timestamp without beeping', () => {
 });
 
 test('restore past the end is complete and silent', () => {
-  const { timer, cues } = harness({ mode: 'countdown', durationMs: 5_000 });
+  const { timer, cues } = harness({ mode: 'countdown', durationMs: 5_000, countdownOvertime: false });
   const snap = timer.restore({ elapsedMs: 9_000, running: true });
   assert.equal(snap.status, 'complete');
   assert.equal(cues.length, 0);
+  timer.destroy();
+});
+
+test('a countdown counts up after zero until it is reset', () => {
+  const { timer, advance, cues } = harness({ mode: 'countdown', durationMs: 10_000 });
+  timer.start();
+  advance(10_000);
+  let snap = timer.getSnapshot();
+  assert.equal(snap.status, 'running');
+  assert.equal(snap.phase.type, 'overtime');
+  assert.equal(snap.overtimeMs, 0);
+  assert.equal(cues.filter((cue) => cue === 'complete').length, 1);
+  advance(42_000);
+  snap = timer.getSnapshot();
+  assert.equal(snap.overtimeMs, 42_000);
+  assert.equal(snap.totalRemainingMs, 0);
+  assert.equal(cues.filter((cue) => cue === 'complete').length, 1);
+  timer.restart();
+  snap = timer.getSnapshot();
+  assert.equal(snap.status, 'idle');
+  assert.equal(snap.overtimeMs, 0);
+  assert.equal(snap.phase.remainingMs, 10_000);
   timer.destroy();
 });
 
