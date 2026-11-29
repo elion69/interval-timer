@@ -4,7 +4,7 @@ import { sessionEvent } from '../activity/activity-core.js';
 
 const OPEN_KEY = 'activity.open-sessions.v1';
 
-export function createSessionLogger({ rack, log, labelOf = () => '', now = () => Date.now(), minActiveS = 30, store = globalThis.localStorage }) {
+export function createSessionLogger({ rack, log, labelOf = () => '', noteOf = () => '', onSession = () => {}, now = () => Date.now(), minActiveS = 30, store = globalThis.localStorage }) {
   // Open sessions survive a reload, so a workout that spans an app restart is still one session.
   const open = new Map(Object.entries(read()));
 
@@ -53,19 +53,37 @@ export function createSessionLogger({ rack, log, labelOf = () => '', now = () =>
       t = Math.min(t, s.startedMs + s.pausedMs + Math.max(0, l0.elapsed - s.startElapsed));
     }
     const activeS = (t - s.startedMs - s.pausedMs) / 1000;
-    if (!completed && activeS < minActiveS) return; // a quick start-and-stop is not a workout
     const l = s.last || {};
-    log(sessionEvent({
-      workout: labelOf(id) || s.label || l.mode,
-      mode: l.mode,
+    const note = String(noteOf(id) || '').trim().slice(0, 80);
+    const record = {
+      timerId: id,
+      note,
       startedMs: s.startedMs,
       endedMs: t,
       pausedMs: s.pausedMs,
-      roundsDone: completed ? (l.rounds ?? l.round ?? 0) : Math.max(0, (l.round || 1) - 1),
-      roundsPlanned: l.rounds ?? null,
+      activeS,
       completed,
+      label: labelOf(id) || s.label || l.mode || '',
+      mode: l.mode,
       workS: l.workMs != null ? l.workMs / 1000 : null,
       restS: l.restMs != null ? l.restMs / 1000 : null,
+      roundsDone: completed ? (l.rounds ?? l.round ?? 0) : Math.max(0, (l.round || 1) - 1),
+      roundsPlanned: l.rounds ?? null,
+    };
+    try { onSession(record); } catch { /* history must not stop the timer */ }
+    if (!completed && activeS < minActiveS) return; // a quick start-and-stop is not a workout
+    log(sessionEvent({
+      workout: record.label,
+      mode: record.mode,
+      startedMs: record.startedMs,
+      endedMs: record.endedMs,
+      pausedMs: record.pausedMs,
+      roundsDone: record.roundsDone,
+      roundsPlanned: record.roundsPlanned,
+      completed,
+      workS: record.workS,
+      restS: record.restS,
+      extra: note ? { note } : {},
     }));
   }
 

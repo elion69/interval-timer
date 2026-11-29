@@ -27,6 +27,30 @@ test('one completed workout with a pause becomes one session event', () => {
   assert.equal(out[0].app, 'timer');
 });
 
+test('the activity note is stored on the ledger event and on every finished series', () => {
+  const rack = fakeRack(); const out = []; const sessions = []; let t = 1800000000000;
+  createSessionLogger({
+    rack,
+    log: (e) => out.push(e),
+    onSession: (record) => sessions.push(record),
+    noteOf: () => 'inversion table',
+    now: () => t,
+    store: memStore(),
+  });
+  rack.emit('change', { id: 't1', snap: snap('running') });
+  t += 5000;
+  rack.emit('change', { id: 't1', snap: snap('idle') });
+  assert.equal(out.length, 0);
+  assert.equal(sessions.length, 1);
+  assert.equal(sessions[0].note, 'inversion table');
+  rack.emit('change', { id: 't1', snap: snap('running') });
+  t += 40000;
+  rack.emit('complete', { id: 't1', snap: snap('complete', 8) });
+  assert.equal(out.length, 1);
+  assert.equal(out[0].note, 'inversion table');
+  assert.equal(out[0].type, 'session');
+});
+
 test('a quick start-and-stop is not logged; a real early stop is', () => {
   const rack = fakeRack(); const out = []; let t = 1800000000000;
   createSessionLogger({ rack, log: (e) => out.push(e), now: () => t, store: memStore() });

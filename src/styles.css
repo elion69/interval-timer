@@ -912,4 +912,73 @@ button, input { font-family: inherit; }
 .go-activity { margin: 8px 0 14px; padding-top: 12px; border-top: 1px solid #242424; }
 .go-activity-code { font-family: inherit; width: 100%; box-sizing: border-box; background: #1a1a1a; color: #fff; border: 1px solid #2a2a2a; border-radius: 12px; padding: 10px 12px; font-size: 14px; resize: vertical; margin-bottom: 10px; }
 .go-activity-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-.go-activity-row .go-presets-btn { height: 44px; }
+.go-activity-row .go-presets-btn { height: 52px; font-size: 16px; }
+
+.go-note-box {
+  margin: 8px 16px 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.go-note-label {
+  font-size: 15px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #9a9a9a;
+}
+.go-note-input {
+  width: 100%;
+  box-sizing: border-box;
+  min-height: 56px;
+  border-radius: 16px;
+  border: 1px solid #3a3a3a;
+  background: #141414;
+  color: #fff;
+  font-size: 22px;
+  font-weight: 500;
+  padding: 12px 14px;
+}
+.go-note-input::placeholder { color: #777; font-weight: 400; }
+.go-note-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.go-note-chip, .go-note-history, .go-history-delete {
+  min-height: 48px;
+  border-radius: 999px;
+  border: 1px solid #2e2e2e;
+  background: #1a1a1a;
+  color: #fff;
+  font-size: 18px;
+  font-weight: 500;
+  padding: 8px 16px;
+}
+.go-note-history { align-self: flex-start; color: var(--chip); }
+.go-note-banner {
+  margin: 4px 18px 0;
+  text-align: center;
+  font-size: clamp(26px, 7vw, 36px);
+  font-weight: 600;
+  line-height: 1.2;
+  color: #fff;
+}
+.go-note-banner[hidden] { display: none; }
+.go-row-note {
+  grid-column: 1 / -1;
+  min-height: 48px;
+  border-radius: 12px;
+  border: 1px solid #2e2e2e;
+  background: #101010;
+  color: #fff;
+  font-size: 18px;
+  padding: 8px 12px;
+}
+.go-history-list { display: flex; flex-direction: column; gap: 12px; margin-top: 8px; }
+.go-history-row {
+  border: 1px solid #2a2a2a;
+  border-radius: 16px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.go-history-title { margin: 0; font-size: 22px; font-weight: 600; }
+.go-history-meta { margin: 0; color: #aaa; font-size: 16px; line-height: 1.35; }
+.go-history-delete { align-self: flex-start; color: #ff8aa3; }

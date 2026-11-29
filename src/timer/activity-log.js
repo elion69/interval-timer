@@ -4,16 +4,21 @@
 import { createOutbox, idbStore, startFlushing, getLedger, setLedgerFromCode, syncStatus } from '../activity/outbox.js';
 import { createSessionLogger } from './session-logger.js';
 
-export function createActivityLog({ rack, panel, toast = () => {} }) {
-  if (typeof indexedDB === 'undefined' || typeof document === 'undefined') return { destroy() {} };
+export function createActivityLog({ rack, panel, toast = () => {}, noteOf = () => '', onSession = () => {} }) {
+  const labelOf = (id) => rack.list().find((s) => s.id === id)?.label || '';
+  if (typeof indexedDB === 'undefined' || typeof document === 'undefined') {
+    const logger = createSessionLogger({ rack, labelOf, noteOf, onSession, log: () => {} });
+    return { destroy() { logger.destroy(); }, paint() {} };
+  }
   let waiting = 0;
   const store = idbStore();
   const outbox = createOutbox({ store, onStatus: (r) => { waiting = r.waiting; paint(); } });
   const flusher = startFlushing(outbox);
-  const labelOf = (id) => rack.list().find((s) => s.id === id)?.label || '';
   const logger = createSessionLogger({
     rack,
     labelOf,
+    noteOf,
+    onSession,
     log: (event) => store.put(event).then(() => { waiting += 1; paint(); flusher.afterTap(); }).catch(() => {}),
   });
   outbox.waiting().then((n) => { waiting = n; paint(); }).catch(() => {});

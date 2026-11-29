@@ -1,6 +1,8 @@
 import { planTimer } from './engine.js';
 import { createTimerRack } from './rack.js';
 import { createActivityLog } from './activity-log.js';
+import { addHistoryEntry, cleanNote, deleteHistoryEntry, loadHistory, loadSeriesNotes, noteChoices, saveSeriesNotes } from './notes.js';
+import { CALENDAR_SCOPE, enqueueCalendar, flushCalendarQueue, loadCalendarSettings, saveCalendarSettings, tokenIsFresh } from './calendar.js';
 import { createAlerts } from './audio.js';
 import { createWakeLock } from './wake.js';
 import { SOUND_CHOICES } from './sounds.js';
@@ -95,6 +97,7 @@ export function mountTimer(container, options = {}) {
       </header>
       <div class="go-total" data-testid="total">00:00:00</div>
       <div class="go-caption" data-testid="caption"></div>
+      <p class="go-note-banner" data-testid="activity-note-banner" hidden></p>
       <div class="go-stage">
         <svg viewBox="0 0 340 340" aria-hidden="true">
           <circle cx="170" cy="170" r="124" fill="none" stroke="#262626" stroke-width="26"></circle>
@@ -120,6 +123,12 @@ export function mountTimer(container, options = {}) {
       </div>
       <div class="go-laps" data-testid="laps" hidden></div>
       <div class="go-stack" data-testid="stack" hidden></div>
+      <div class="go-note-box" data-testid="activity-note">
+        <label class="go-note-label" for="activity-note-input">Doing</label>
+        <input id="activity-note-input" class="go-note-input" data-testid="activity-note-input" maxlength="80" placeholder="stretching, breathwork…" enterkeyhint="done" autocomplete="off" aria-label="What you are doing">
+        <div class="go-note-chips" data-testid="activity-note-chips"></div>
+        <button type="button" class="go-note-history" data-testid="history-open">History</button>
+      </div>
       <div class="go-controls">
         <button type="button" data-testid="restart" aria-label="Restart">${ICON.restart}</button>
         <button type="button" class="go-back1" data-testid="rewind" aria-label="Back one minute">${ICON.rewind}<span>1 min</span></button>
@@ -278,8 +287,29 @@ export function mountTimer(container, options = {}) {
               <button type="button" class="go-presets-btn" data-activity="sync">Sync now</button>
             </div>
           </div>
+          <div class="go-activity" data-testid="calendar-settings">
+            <span class="go-field-label">Google Calendar</span>
+            <p class="go-note">A finished note is added to your calendar: private, free, no reminders, no guests. The title is the note. The times are when you actually started and stopped.</p>
+            <input class="go-note-input" data-testid="calendar-client-id" placeholder="OAuth client ID" autocomplete="off" spellcheck="false" aria-label="Google OAuth client ID">
+            <div class="go-activity-row">
+              <button type="button" class="go-presets-btn" data-testid="calendar-save-id">Save client ID</button>
+              <button type="button" class="go-presets-btn" data-testid="calendar-connect">Connect Google Calendar</button>
+            </div>
+            <p class="go-note" data-testid="calendar-status">Not connected.</p>
+          </div>
           <div class="go-done-wrap">
             <button type="button" class="go-done" data-testid="sound-close">Done</button>
+          </div>
+        </div>
+      </div>
+      <div class="go-backdrop" data-testid="history-backdrop">
+        <div class="go-sheet" role="dialog" aria-modal="true" aria-label="History" tabindex="-1" data-testid="history-sheet">
+          <div class="go-handle"></div>
+          <h2>History</h2>
+          <p class="go-note">Newest first. Each row is one series: the note, when it ran, and which workout.</p>
+          <div class="go-history-list" data-testid="history-list"></div>
+          <div class="go-done-wrap">
+            <button type="button" class="go-done" data-testid="history-close">Close</button>
           </div>
         </div>
       </div>
@@ -414,8 +444,43 @@ export function mountTimer(container, options = {}) {
   settingsBtn.innerHTML = ICON.menu;
 
   const rack = createTimerRack(options.clock || {});
+  const seriesNotes = loadSeriesNotes();
+  const noteInput = q('[data-testid="activity-note-input"]');
+  const noteBanner = q('[data-testid="activity-note-banner"]');
+  const noteChips = q('[data-testid="activity-note-chips"]');
+  const historyList = q('[data-testid="history-list"]');
+  const historyBackdrop = q('[data-testid="history-backdrop"]');
+  let chipSignature = '';
+
+  function noteFor(id) {
+    return seriesNotes[id] || '';
+  }
+
+  function setSeriesNote(id, text) {
+    const note = cleanNote(text);
+    if (note) seriesNotes[id] = note;
+    else delete seriesNotes[id];
+    saveSeriesNotes(seriesNotes);
+    paintActivityNote(focusedTimer().getSnapshot());
+  }
+
+  function rememberSession(record) {
+    const entry = addHistoryEntry(record);
+    if (entry.note) enqueueCalendar(entry);
+    chipSignature = '';
+    paintHistory();
+    paintActivityNote(focusedTimer().getSnapshot());
+    flushCalendar();
+  }
+
   // Logs each finished workout to the Activity Ledger (offline first; shared with the Counter app).
-  const activityLog = createActivityLog({ rack, panel: q('[data-testid="activity-log"]'), toast: (m) => showToast(m) });
+  const activityLog = createActivityLog({
+    rack,
+    panel: q('[data-testid="activity-log"]'),
+    toast: (m) => showToast(m),
+    noteOf: noteFor,
+    onSession: rememberSession,
+  });
 
   function focusedTimer() {
     return rack.focused().timer;
@@ -635,6 +700,7 @@ export function mountTimer(container, options = {}) {
     paintWake();
     renderStack();
     renderLaps(snap);
+    paintActivityNote(snap);
   }
 
   const lapsEl = q('[data-testid="laps"]');
@@ -708,6 +774,7 @@ export function mountTimer(container, options = {}) {
         <button type="button" class="go-row-btn" data-act="toggle" aria-label="Start"></button>
         <button type="button" class="go-row-btn" data-act="skip" aria-label="Skip to next phase">${ICON.skip}</button>
         <button type="button" class="go-row-btn" data-act="remove" aria-label="Remove timer">${ICON.close}</button>
+        <input class="go-row-note" data-testid="stack-note" maxlength="80" placeholder="Doing…" aria-label="What this timer is for" autocomplete="off">
       </div>
     `);
     row.dataset.id = id;
@@ -725,6 +792,8 @@ export function mountTimer(container, options = {}) {
       rack.remove(id);
       showToast('Timer removed');
     });
+    const noteField = row.querySelector('[data-testid="stack-note"]');
+    noteField.addEventListener('input', () => setSeriesNote(id, noteField.value));
     return row;
   }
 
@@ -757,6 +826,8 @@ export function mountTimer(container, options = {}) {
     toggle.setAttribute('aria-label', running ? `Pause ${name}` : `Start ${name}`);
     row.querySelector('[data-act="skip"]').disabled = !(running || snap.status === 'paused');
     row.querySelector('[data-act="focus"]').setAttribute('aria-label', `Show ${name}`);
+    const noteField = row.querySelector('[data-testid="stack-note"]');
+    if (noteField && document.activeElement !== noteField) noteField.value = noteFor(session.id);
   }
 
   function summaryText(config) {
@@ -1304,8 +1375,155 @@ export function mountTimer(container, options = {}) {
   }
   if (saved.focusId) rack.focus(saved.focusId);
 
+  function paintActivityNote(snap = focusedTimer().getSnapshot()) {
+    const id = rack.focusId;
+    const note = noteFor(id);
+    if (document.activeElement !== noteInput) noteInput.value = note;
+    const show = !!note && (snap.status === 'running' || snap.status === 'paused');
+    noteBanner.hidden = !show;
+    noteBanner.textContent = note;
+    const choices = noteChoices(loadHistory());
+    const signature = choices.join('\n');
+    if (signature !== chipSignature) {
+      chipSignature = signature;
+      noteChips.replaceChildren();
+      for (const choice of choices) {
+        const chip = document.createElement('button');
+        chip.type = 'button';
+        chip.className = 'go-note-chip';
+        chip.textContent = choice;
+        chip.addEventListener('click', () => {
+          setSeriesNote(rack.focusId, choice);
+          noteInput.value = choice;
+        });
+        noteChips.appendChild(chip);
+      }
+    }
+  }
+
+  function formatWhen(ms) {
+    try {
+      return new Date(ms).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+    } catch {
+      return '';
+    }
+  }
+
+  function paintHistory() {
+    const list = loadHistory();
+    historyList.replaceChildren();
+    if (!list.length) {
+      const empty = document.createElement('p');
+      empty.className = 'go-note';
+      empty.textContent = 'Finished timers show up here.';
+      historyList.appendChild(empty);
+      return;
+    }
+    for (const entry of list) {
+      const row = document.createElement('div');
+      row.className = 'go-history-row';
+      const title = document.createElement('p');
+      title.className = 'go-history-title';
+      title.textContent = entry.note || entry.label || 'Timer';
+      const meta = document.createElement('p');
+      meta.className = 'go-history-meta';
+      const seconds = Math.max(0, Math.round((entry.durationMs || 0) / 1000));
+      const length = seconds < 60 ? `${seconds} sec` : `${Math.round(seconds / 60)} min`;
+      meta.textContent = `${formatWhen(entry.startedMs)} – ${formatWhen(entry.endedMs)} · ${length}${entry.label ? ` · ${entry.label}` : ''}`;
+      const remove = document.createElement('button');
+      remove.type = 'button';
+      remove.className = 'go-history-delete';
+      remove.textContent = 'Delete';
+      remove.addEventListener('click', () => {
+        deleteHistoryEntry(entry.id);
+        chipSignature = '';
+        paintHistory();
+        paintActivityNote();
+      });
+      row.append(title, meta, remove);
+      historyList.appendChild(row);
+    }
+  }
+
+  function paintCalendarStatus() {
+    const status = q('[data-testid="calendar-status"]');
+    const settings = loadCalendarSettings();
+    if (!settings.clientId) status.textContent = 'Add the OAuth client ID, then connect.';
+    else if (tokenIsFresh(settings)) status.textContent = 'Connected. Notes wait here if you are offline, then go on the calendar.';
+    else status.textContent = 'Client ID saved. Tap Connect when you are online.';
+    const field = q('[data-testid="calendar-client-id"]');
+    if (document.activeElement !== field) field.value = settings.clientId;
+  }
+
+  async function flushCalendar() {
+    try { await flushCalendarQueue(); } catch { /* stays queued */ }
+    paintCalendarStatus();
+  }
+
+  function connectCalendar() {
+    const settings = loadCalendarSettings();
+    if (!settings.clientId.endsWith('.apps.googleusercontent.com')) {
+      showToast('Paste the OAuth client ID first');
+      return;
+    }
+    const start = () => {
+      const client = window.google.accounts.oauth2.initTokenClient({
+        client_id: settings.clientId,
+        scope: CALENDAR_SCOPE,
+        callback: (resp) => {
+          if (!resp?.access_token) {
+            showToast('Calendar was not connected');
+            return;
+          }
+          saveCalendarSettings({
+            clientId: settings.clientId,
+            accessToken: resp.access_token,
+            expiresAt: Date.now() + (Number(resp.expires_in) || 3600) * 1000,
+          });
+          showToast('Calendar connected');
+          flushCalendar();
+        },
+      });
+      client.requestAccessToken({ prompt: 'consent' });
+    };
+    if (window.google?.accounts?.oauth2) {
+      start();
+      return;
+    }
+    const script = document.createElement('script');
+    script.src = 'https://accounts.google.com/gsi/client';
+    script.async = true;
+    script.onload = start;
+    script.onerror = () => showToast('Google sign-in did not load');
+    document.head.appendChild(script);
+  }
+
+  noteInput.addEventListener('input', () => setSeriesNote(rack.focusId, noteInput.value));
+  q('[data-testid="history-open"]').addEventListener('click', () => {
+    paintHistory();
+    historyBackdrop.classList.add('is-open');
+  });
+  q('[data-testid="history-close"]').addEventListener('click', () => historyBackdrop.classList.remove('is-open'));
+  historyBackdrop.addEventListener('click', (event) => {
+    if (event.target === historyBackdrop) historyBackdrop.classList.remove('is-open');
+  });
+  q('[data-testid="calendar-save-id"]').addEventListener('click', () => {
+    const clientId = q('[data-testid="calendar-client-id"]').value.trim();
+    const current = loadCalendarSettings();
+    saveCalendarSettings({ ...current, clientId });
+    paintCalendarStatus();
+    showToast('Client ID saved');
+  });
+  q('[data-testid="calendar-connect"]').addEventListener('click', connectCalendar);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') flushCalendar();
+  });
+  window.addEventListener('online', () => flushCalendar());
+
   paintSound();
   paintPresets();
+  paintHistory();
+  paintCalendarStatus();
   render();
   if (rack.anyRunning()) {
     wake.setActive(true);
