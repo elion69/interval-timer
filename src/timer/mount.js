@@ -97,7 +97,7 @@ export function mountTimer(container, options = {}) {
       </header>
       <div class="go-total" data-testid="total">00:00:00</div>
       <div class="go-caption" data-testid="caption"></div>
-      <p class="go-note-banner" data-testid="activity-note-banner" hidden></p>
+      <button type="button" class="go-note-banner" data-testid="activity-note-banner" aria-label="Change what you are doing" hidden></button>
       <div class="go-stage">
         <svg viewBox="0 0 340 340" aria-hidden="true">
           <circle cx="170" cy="170" r="124" fill="none" stroke="#262626" stroke-width="26"></circle>
@@ -472,6 +472,13 @@ export function mountTimer(container, options = {}) {
 
   function rememberSession(record) {
     const entry = addHistoryEntry(record);
+    // Start fresh next time: the note was for this session, not the next one.
+    // (A quick start-and-stop keeps it.)
+    if (record.timerId && (record.completed || record.activeS >= 30)) {
+      delete seriesNotes[record.timerId];
+      saveSeriesNotes(seriesNotes);
+      if (document.activeElement !== noteInput || record.timerId === rack.focusId) noteInput.value = noteFor(rack.focusId);
+    }
     if (entry.note) enqueueCalendar(entry);
     chipSignature = '';
     paintHistory();
@@ -1401,9 +1408,11 @@ export function mountTimer(container, options = {}) {
     const id = rack.focusId;
     const note = noteFor(id);
     if (document.activeElement !== noteInput) noteInput.value = note;
-    const show = !!note && (snap.status === 'running' || snap.status === 'paused');
-    noteBanner.hidden = !show;
-    noteBanner.textContent = note;
+    const active = snap.status === 'running' || snap.status === 'paused';
+    noteBanner.hidden = !active || shell.classList.contains('note-editing');
+    noteBanner.textContent = note ? `${note}  ✎` : 'Tap to add what you’re doing';
+    noteBanner.classList.toggle('is-empty', !note);
+    if (!active && shell.classList.contains('note-editing')) stopNoteEdit();
     const choices = noteChoices(loadHistory());
     const signature = choices.join('\n');
     if (signature !== chipSignature) {
@@ -1417,6 +1426,7 @@ export function mountTimer(container, options = {}) {
         chip.addEventListener('click', () => {
           setSeriesNote(rack.focusId, choice);
           noteInput.value = choice;
+          stopNoteEdit();
         });
         noteChips.appendChild(chip);
       }
@@ -1524,6 +1534,34 @@ export function mountTimer(container, options = {}) {
   }
 
   noteInput.addEventListener('input', () => setSeriesNote(rack.focusId, noteInput.value));
+
+  /* While a timer runs, tapping the note banner opens the note box to change it. */
+  function startNoteEdit() {
+    shell.classList.add('note-editing');
+    noteBanner.hidden = true;
+    noteChips.hidden = false;
+    q('[data-testid="notes-toggle"]').setAttribute('aria-expanded', 'true');
+    noteInput.focus();
+    noteInput.select();
+  }
+  function stopNoteEdit() {
+    if (!shell.classList.contains('note-editing')) return;
+    shell.classList.remove('note-editing');
+    noteChips.hidden = true;
+    q('[data-testid="notes-toggle"]').setAttribute('aria-expanded', 'false');
+    if (document.activeElement === noteInput) noteInput.blur();
+    paintActivityNote();
+  }
+  noteBanner.addEventListener('click', startNoteEdit);
+  noteInput.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') stopNoteEdit();
+  });
+  noteInput.addEventListener('blur', () => {
+    // Let a tap on a chip land first.
+    setTimeout(() => {
+      if (document.activeElement !== noteInput && !noteChips.contains(document.activeElement)) stopNoteEdit();
+    }, 250);
+  });
   q('[data-testid="notes-toggle"]').addEventListener('click', () => {
     const open = noteChips.hidden;
     noteChips.hidden = !open;
