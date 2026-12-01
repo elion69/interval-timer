@@ -7,6 +7,7 @@ const SHELL = [
   scoped('manifest.webmanifest'),
   scoped('favicon.svg'),
   scoped('icons/icon-192.png'),
+  scoped('icons/badge-96.png'),
   scoped('icons/icon-512.png'),
   scoped('icons/icon-maskable-512.png'),
   scoped('icons/apple-touch-icon.png'),
