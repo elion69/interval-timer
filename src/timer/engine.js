@@ -564,6 +564,18 @@ export function createIntervalTimer(config, deps = {}) {
     return snap;
   }
 
+  /** Turn count-up-after-zero on or off without restarting the timer. */
+  function setCountdownOvertime(on) {
+    if (current.mode !== 'countdown') return getSnapshot();
+    current = normalizeConfig({ ...current, countdownOvertime: !!on });
+    plan = planTimer(current);
+    let snap;
+    if (status === 'running') snap = sync();
+    else snap = getSnapshot();
+    emit('change', getSnapshot());
+    return snap;
+  }
+
   function configure(partial) {
     current = normalizeConfig({ ...current, ...partial });
     plan = planTimer(current);
@@ -653,6 +665,7 @@ export function createIntervalTimer(config, deps = {}) {
     rewind,
     lap,
     configure,
+    setCountdownOvertime,
     restore,
     sync,
     getSnapshot,

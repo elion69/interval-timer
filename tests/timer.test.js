@@ -404,3 +404,20 @@ test('rewind after the workout finished brings it back paused', () => {
   assert.equal(snap.status, 'paused');
   assert.equal(snap.phase.round, 3);
 });
+
+test('countdown count-up at zero can be switched off and on, even mid-run', () => {
+  const h = harness({ mode: 'countdown', durationMs: 10000, countdownOvertime: true });
+  h.timer.start();
+  h.advance(12000);
+  assert.equal(h.timer.getSnapshot().phase.type, 'overtime');
+  h.timer.setCountdownOvertime(false);
+  assert.equal(h.timer.getSnapshot().status, 'complete', 'switching off past zero stops it');
+  const h2 = harness({ mode: 'countdown', durationMs: 10000, countdownOvertime: false });
+  h2.timer.start();
+  h2.advance(4000);
+  h2.timer.setCountdownOvertime(true);
+  assert.equal(h2.timer.getSnapshot().status, 'running', 'switching mid-run keeps the time');
+  assert.equal(h2.timer.getSnapshot().totalElapsedMs, 4000);
+  h2.advance(8000);
+  assert.equal(h2.timer.getSnapshot().phase.type, 'overtime');
+});

@@ -152,6 +152,10 @@ export function mountTimer(container, options = {}) {
           <p class="go-warn" data-warn hidden>This restarts the timer on screen. Any others keep running.</p>
           <p class="go-note" data-add-note hidden>It starts right away, alongside whatever is already running, and uses a different beep.</p>
           <div data-panel="countdown">
+            <div class="go-switch-row go-pref-row go-overtime-row">
+              <span>At zero, keep counting up<small>Off: the timer just stops</small></span>
+              <button type="button" class="go-switch" data-overtime-switch data-testid="setup-countdown-overtime" role="switch" aria-checked="true" aria-label="At zero, keep counting up"><i></i></button>
+            </div>
             <div class="go-field">
               <span class="go-field-label">Duration</span>
               <div class="go-stepper">
@@ -448,6 +452,12 @@ export function mountTimer(container, options = {}) {
     paintWake();
   });
   settingsBtn.innerHTML = ICON.menu;
+
+  /** Countdowns follow the "keep counting up at zero" setting. */
+  function withOvertime(config) {
+    if (!config || config.mode !== 'countdown') return config;
+    return { ...config, countdownOvertime: alerts.prefs.countdownOvertime !== false };
+  }
 
   const rack = createTimerRack(options.clock || {});
   const seriesNotes = loadSeriesNotes();
@@ -977,7 +987,7 @@ export function mountTimer(container, options = {}) {
       return;
     }
     const session = rack.focused();
-    session.timer.configure(draft);
+    session.timer.configure(withOvertime(draft));
     rack.setLabel(session.id, preset.short);
     closePresetList();
     showToast(`${preset.short} ready`);
@@ -1010,7 +1020,7 @@ export function mountTimer(container, options = {}) {
       const session = rack.focused();
       const status = session.timer.getSnapshot().status;
       if (status === 'idle' || status === 'complete') {
-        session.timer.configure(draft);
+        session.timer.configure(withOvertime(draft));
         rack.setLabel(session.id, chipLabel(draft, presets()));
         dirty = false;
       }
@@ -1178,7 +1188,7 @@ export function mountTimer(container, options = {}) {
   function playWorkout(preset) {
     alerts.unlock();
     const session = rack.focused();
-    session.timer.configure(cloneConfig(preset.config));
+    session.timer.configure(withOvertime(cloneConfig(preset.config)));
     rack.setLabel(session.id, preset.short);
     session.timer.start();
     closeWorkouts();
@@ -1280,7 +1290,7 @@ export function mountTimer(container, options = {}) {
     if (intent === 'add') {
       if (commit) {
         const alongside = rack.anyRunning();
-        const session = rack.add(draft, { label: chipLabel(draft, presets()) });
+        const session = rack.add(withOvertime(draft), { label: chipLabel(draft, presets()) });
         rack.focus(session.id);
         alerts.unlock();
         session.timer.start();
@@ -1292,7 +1302,7 @@ export function mountTimer(container, options = {}) {
     }
     if (commit && dirty) {
       const session = rack.focused();
-      session.timer.configure(draft);
+      session.timer.configure(withOvertime(draft));
       rack.setLabel(session.id, chipLabel(draft, presets()));
       dirty = false;
     }
@@ -1398,7 +1408,7 @@ export function mountTimer(container, options = {}) {
   }
 
   for (const item of saved.timers) {
-    const session = rack.add(item.config, { id: item.id, label: item.label, voice: item.voice });
+    const session = rack.add(withOvertime(item.config), { id: item.id, label: item.label, voice: item.voice });
     if (!session.label) rack.setLabel(session.id, chipLabel(session.timer.getSnapshot().config, presets()));
     restoreSession(session.timer, item.run);
   }
@@ -1653,19 +1663,30 @@ export function mountTimer(container, options = {}) {
       for (const session of rack.list()) {
         const snap = session.timer.getSnapshot();
         if (snap.mode !== 'countdown' || snap.config.countdownOvertime === patch.countdownOvertime) continue;
-        if (snap.status === 'running' || snap.status === 'paused') continue;
-        session.timer.configure({ countdownOvertime: patch.countdownOvertime });
+        session.timer.setCountdownOvertime(patch.countdownOvertime);
       }
     }
     keepAwake();
     refreshSchedule();
     paintSoundSheet();
+    paintOvertimeSwitch();
     persist();
   }
 
   for (const sw of soundSheet.querySelectorAll('[data-pref]')) {
     sw.addEventListener('click', () => setPref({ [sw.dataset.pref]: !alerts.prefs[sw.dataset.pref] }));
   }
+  const overtimeSwitch = q('[data-overtime-switch]');
+  function paintOvertimeSwitch() {
+    overtimeSwitch.setAttribute('aria-checked', String(alerts.prefs.countdownOvertime !== false));
+  }
+  paintOvertimeSwitch();
+  overtimeSwitch.addEventListener('click', () => {
+    setPref({ countdownOvertime: !(alerts.prefs.countdownOvertime !== false) });
+    paintOvertimeSwitch();
+    draft = { ...draft, countdownOvertime: alerts.prefs.countdownOvertime !== false };
+    showToast(alerts.prefs.countdownOvertime !== false ? 'Counts up after zero' : 'Stops at zero');
+  });
   for (const btn of soundSheet.querySelectorAll('[data-countdown]')) {
     btn.addEventListener('click', () => {
       alerts.unlock();
@@ -2016,14 +2037,14 @@ export function mountTimer(container, options = {}) {
         // Something already going in front: run the new one as its own timer beside it.
         const busy = ['running', 'paused'].includes(session.timer.getSnapshot().status);
         if (decision.config && decision.alongside && busy && rack.list().length < 6) {
-          const added = rack.add(decision.config, { label: decision.label });
+          const added = rack.add(withOvertime(decision.config), { label: decision.label });
           rack.focus(added.id);
           added.timer.start();
           showToast(`Started: ${decision.label}. The other timer keeps going.`);
           return;
         }
         if (decision.config) {
-          session.timer.configure(decision.config);
+          session.timer.configure(withOvertime(decision.config));
           rack.setLabel(session.id, decision.label);
         }
         session.timer.start();
