@@ -1,4 +1,4 @@
-const CACHE = 'interval-timer-v30';
+const CACHE = 'interval-timer-v31';
 const scopeURL = new URL('./', self.location);
 const scoped = (path) => new URL(path, scopeURL).href;
 const SHELL = [
@@ -146,5 +146,21 @@ self.addEventListener('fetch', (event) => {
       }
       return Response.error();
     }
+  })());
+});
+
+// Tapping the tray notification brings the app back (or opens it if it was closed).
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  const url = (event.notification.data && event.notification.data.url) || self.registration.scope;
+  event.waitUntil((async () => {
+    const list = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    for (const client of list) {
+      if (client.url.startsWith(self.registration.scope) && 'focus' in client) {
+        client.postMessage({ type: 'tray-tapped' });
+        return client.focus();
+      }
+    }
+    return self.clients.openWindow(url);
   })());
 });

@@ -6,6 +6,7 @@ import { CALENDAR_SCOPE, enqueueCalendar, flushCalendarQueue, loadCalendarSettin
 import { createAlerts } from './audio.js';
 import { createWakeLock } from './wake.js';
 import { SOUND_CHOICES } from './sounds.js';
+import { createTray, clockIn } from './tray.js';
 import { loadState, normalizeSaved, saveState } from './storage.js';
 import { BUILTIN_PRESETS, chipLabel, configsEqual } from './presets.js';
 import { digitsToMs, formatElapsedHMS, formatHMS, formatPart, formatPhase, formatStopwatch, msToDigits } from './format.js';
@@ -281,6 +282,10 @@ export function mountTimer(container, options = {}) {
             <button type="button" class="go-switch" data-pref="countdownOvertime" data-testid="pref-countdown-overtime" role="switch" aria-checked="true" aria-label="Count up after a countdown hits zero"><i></i></button>
           </div>
           <div class="go-switch-row go-pref-row">
+            <span>Show in the notification bar<small style="display:block;color:#8a8a8a;font-size:13px">Pull down to see what's running</small></span>
+            <button type="button" class="go-switch" data-pref="trayNotify" data-testid="pref-tray" role="switch" aria-checked="true" aria-label="Show in the notification bar"><i></i></button>
+          </div>
+          <div class="go-switch-row go-pref-row">
             <span>Listen for remote starts in the background</span>
             <button type="button" class="go-switch" data-pref="remoteListen" data-testid="pref-remote-listen" role="switch" aria-checked="true" aria-label="Listen for remote starts in the background"><i></i></button>
           </div>
@@ -478,6 +483,7 @@ export function mountTimer(container, options = {}) {
     else delete seriesNotes[id];
     saveSeriesNotes(seriesNotes);
     paintActivityNote(focusedTimer().getSnapshot());
+    if (typeof updateTray === 'function') updateTray();
   }
 
   function rememberSession(record) {
@@ -1324,8 +1330,58 @@ export function mountTimer(container, options = {}) {
 
   function userToggle() {
     alerts.unlock();
+    // First start: ask once to show the timer in the notification bar.
+    if (alerts.prefs.trayNotify && tray.permission === 'default') tray.ask().then(updateTray);
     focusedTimer().toggle();
   }
+
+  /* ---- Notification bar ----
+   * While a timer runs (or is paused), one quiet notification shows what each timer is doing
+   * and when it ends. With nothing running and the app in the background, it says the app is
+   * open. Updated on every phase change and every 20 s; end times mean it never goes stale. */
+  const tray = createTray({ tag: 'interval-timer' });
+  function trayLine(session) {
+    const snap = session.timer.getSnapshot();
+    const name = noteFor(session.id) || session.label || chipLabel(snap.config, presets());
+    const paused = snap.status === 'paused';
+    if (snap.mode === 'stopwatch') {
+      return `${name}: stopwatch ${paused ? 'paused at' : 'at'} ${formatHMS(snap.totalElapsedMs)}`;
+    }
+    if (snap.phase.type === 'overtime') {
+      return `${name}: done, counting up (+${formatPhase(snap.overtimeMs).replace(/^0/, '')})`;
+    }
+    const round = snap.rounds ? ` · round ${snap.round || 1} of ${snap.rounds}` : (snap.round ? ` · round ${snap.round}` : '');
+    const phase = snap.mode === 'countdown' ? 'countdown' : snap.phase.label;
+    if (paused) {
+      return `${name}: paused · ${phase}${round} · ${formatPhase(snap.phase.remainingMs)} left`;
+    }
+    const ends = snap.totalRemainingMs != null ? ` · ends ${clockIn(snap.totalRemainingMs)}` : '';
+    return `${name}: ${phase}${round}${ends}`;
+  }
+  function updateTray() {
+    if (!alerts.prefs.trayNotify || !tray.allowed()) {
+      tray.clear();
+      return;
+    }
+    const active = rack.list().filter((session) => {
+      const status = session.timer.getSnapshot().status;
+      return status === 'running' || status === 'paused';
+    });
+    if (active.length) {
+      const running = active.some((session) => session.timer.getSnapshot().status === 'running');
+      const lines = active.slice(0, 4).map(trayLine);
+      if (active.length > 4) lines.push(`+${active.length - 4} more`);
+      tray.show(`Interval Timer · ${running ? 'running' : 'paused'}`, lines.join('\n'));
+    } else if (document.visibilityState === 'hidden') {
+      tray.show('Interval Timer', 'Open · tap to come back');
+    } else {
+      tray.clear();
+    }
+  }
+  setInterval(updateTray, 20000);
+  window.addEventListener('pagehide', () => {
+    if (!rack.anyRunning()) tray.clear();
+  });
 
   /** Queue the front timer's sounds on the audio clock so they survive the app going to the background. */
   function refreshSchedule() {
@@ -1344,6 +1400,7 @@ export function mountTimer(container, options = {}) {
   }
 
   function onRackChange() {
+    updateTray();
     wake.setActive(rack.anyRunning());
     keepAwake();
     refreshSchedule();
@@ -1357,6 +1414,7 @@ export function mountTimer(container, options = {}) {
     const rounds = session ? session.timer.getSnapshot().rounds : null;
     // Queue first, so a cue that is already on the audio clock isn't also played live.
     refreshSchedule();
+    if (cue.kind === 'phase' || cue.kind === 'complete') queueMicrotask(updateTray);
     alerts.play(cue, {
       id,
       voice,
@@ -1668,6 +1726,8 @@ export function mountTimer(container, options = {}) {
     }
     keepAwake();
     refreshSchedule();
+    if (patch.trayNotify && tray.permission === 'default') tray.ask().then(updateTray);
+    else updateTray();
     paintSoundSheet();
     paintOvertimeSwitch();
     persist();
@@ -1992,6 +2052,8 @@ export function mountTimer(container, options = {}) {
 
   function onVisibility() {
     refreshSchedule();
+    if (document.visibilityState === 'visible') tray.reset();
+    updateTray();
     if (document.visibilityState === 'hidden') {
       persist();
       if (raf) cancelAnimationFrame(raf);
