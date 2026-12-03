@@ -161,7 +161,29 @@ button, input { font-family: inherit; }
   padding: 0;
 }
 .go-workout-play svg { width: 18px; height: 18px; margin-left: 2px; }
-.go-workout-copy { min-width: 0; text-align: left; }
+.go-workout-copy {
+  min-width: 0;
+  align-self: stretch;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  text-align: left;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  padding: 0 8px;
+  margin: 0;
+  border-radius: 10px;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  transition: background-color 120ms ease;
+}
+.go-workout-copy .go-workout-name,
+.go-workout-copy .go-workout-time { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.go-workout-copy:active { background: rgba(255, 255, 255, 0.07); }
+@media (hover: hover) { .go-workout-copy:hover { background: rgba(255, 255, 255, 0.04); } }
+.go-workout-copy:focus-visible { outline: 2px solid #3cdbff; outline-offset: -2px; }
 .go-workout-name {
   color: #3cdbff;
   font-size: 18px;

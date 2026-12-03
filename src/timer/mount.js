@@ -1156,16 +1156,18 @@ export function mountTimer(container, options = {}) {
       row.className = 'go-workout';
       row.innerHTML = `
         <button type="button" class="go-workout-play" data-act="play" aria-label="Start ${preset.name}">${ICON.play}</button>
-        <div class="go-workout-copy">
-          <div class="go-workout-name"></div>
-          <div class="go-workout-time"></div>
-        </div>
+        <button type="button" class="go-workout-copy" data-act="open" aria-label="Start ${preset.name}">
+          <span class="go-workout-name"></span>
+          <span class="go-workout-time"></span>
+        </button>
         <button type="button" class="go-iconbtn" data-act="edit" aria-label="Edit ${preset.name}">${ICON.pencil}</button>
         <button type="button" class="go-iconbtn" data-act="more" aria-label="More ${preset.name}">${ICON.menu}</button>
       `;
       row.querySelector('.go-workout-name').textContent = preset.name;
       row.querySelector('.go-workout-time').textContent = workoutDuration(preset.config);
       row.querySelector('[data-act="play"]').addEventListener('click', () => playWorkout(preset));
+      // The whole middle of the row (name, duration and the space around them) starts it too.
+      row.querySelector('[data-act="open"]').addEventListener('click', () => playWorkout(preset));
       row.querySelector('[data-act="edit"]').addEventListener('click', () => editWorkout(preset));
       row.querySelector('[data-act="more"]').addEventListener('click', () => openWorkoutMenu(preset));
       workoutList.appendChild(row);
