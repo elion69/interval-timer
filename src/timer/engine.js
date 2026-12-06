@@ -553,7 +553,8 @@ export function createIntervalTimer(config, deps = {}) {
   }
 
   function lap() {
-    if (!plan.stopwatch || status !== 'running') return getSnapshot();
+    // Laps work on the stopwatch and on a countdown (including its count-up after zero).
+    if ((!plan.stopwatch && current.mode !== 'countdown') || status !== 'running') return getSnapshot();
     if (laps.length >= 100) return getSnapshot();
     const total = readElapsed();
     const prev = laps.length ? laps[laps.length - 1].totalMs : 0;

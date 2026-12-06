@@ -1030,3 +1030,29 @@ button, input { font-family: inherit; }
 /* Countdown: keep counting up at zero */
 .go-overtime-row { margin-bottom: 18px; }
 .go-overtime-row small { display: block; color: #8a8a8a; font-size: 13px; margin-top: 2px; }
+
+/* Big LAP button (stopwatch and countdown) */
+.go-lapbtn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  margin: 10px auto 0;
+  width: min(86%, 360px);
+  min-height: 58px;
+  border: 2px solid #3cdbff;
+  border-radius: 999px;
+  background: #06252c;
+  color: #3cdbff;
+  font: inherit;
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+}
+.go-lapbtn[hidden] { display: none; }
+.go-lapbtn b { font-size: 30px; font-weight: 700; letter-spacing: 0; color: #fff; font-variant-numeric: tabular-nums; min-width: 1.2em; text-align: center; }
+.go-lapbtn:active:not(:disabled) { background: #0b3d48; transform: scale(0.98); }
+.go-lapbtn:disabled { opacity: 0.4; }
+.go-timer[data-laps="on"] .go-laps { max-height: min(168px, 22dvh); }

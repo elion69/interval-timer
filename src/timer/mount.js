@@ -122,6 +122,7 @@ export function mountTimer(container, options = {}) {
           </span>
         </button>
       </div>
+      <button type="button" class="go-lapbtn" data-testid="lap" aria-label="Lap" hidden><span>LAP</span><b data-lap-count>0</b></button>
       <div class="go-laps" data-testid="laps" hidden></div>
       <div class="go-stack" data-testid="stack" hidden></div>
       <div class="go-note-box" data-testid="activity-note">
@@ -552,7 +553,7 @@ export function mountTimer(container, options = {}) {
 
   function captureRun(timer) {
     const snap = timer.getSnapshot();
-    const laps = snap.mode === 'stopwatch' ? snap.laps : [];
+    const laps = snap.mode === 'stopwatch' || snap.mode === 'countdown' ? snap.laps : [];
     if (snap.status === 'running') return { status: 'running', origin: Date.now() - snap.totalElapsedMs, laps };
     if (snap.status === 'paused') return { status: 'paused', elapsedMs: snap.totalElapsedMs, laps };
     if (snap.status === 'complete') return { status: 'complete' };
@@ -742,6 +743,8 @@ export function mountTimer(container, options = {}) {
   }
 
   const lapsEl = q('[data-testid="laps"]');
+  const lapBtn = q('[data-testid="lap"]');
+  const lapCount = lapBtn.querySelector('[data-lap-count]');
 
   function lapRow(label, splitMs, totalMs, current) {
     const row = document.createElement('div');
@@ -751,18 +754,28 @@ export function mountTimer(container, options = {}) {
   }
 
   function renderLaps(snap) {
-    if (snap.mode !== 'stopwatch' || (snap.laps.length === 0 && snap.totalElapsedMs === 0 && snap.status === 'idle')) {
+    const lapMode = snap.mode === 'stopwatch' || snap.mode === 'countdown';
+    lapBtn.hidden = !lapMode;
+    if (lapMode) {
+      lapBtn.disabled = snap.status !== 'running';
+      lapCount.textContent = String(snap.laps.length);
+    }
+    if (!lapMode || (snap.laps.length === 0 && (snap.mode === 'countdown' || (snap.totalElapsedMs === 0 && snap.status === 'idle')))) {
       lapsEl.hidden = true;
       lapsEl.replaceChildren();
       shell.dataset.laps = 'off';
       return;
     }
     const last = snap.laps[snap.laps.length - 1];
-    const split = snap.totalElapsedMs - (last?.totalMs || 0);
+    // On a countdown the clock keeps going after zero (count-up), so the real total includes it.
+    const nowTotal = snap.totalElapsedMs + (snap.overtimeMs || 0);
+    const split = nowTotal - (last?.totalMs || 0);
     const head = document.createElement('div');
     head.className = 'go-lap go-lap-head';
     head.innerHTML = '<span>Lap</span><span>Split</span><span>Total</span>';
-    const rows = [head, lapRow(String(snap.laps.length + 1), split, snap.totalElapsedMs, true)];
+    const live = snap.status === 'running' || snap.status === 'paused';
+    const rows = [head];
+    if (live) rows.push(lapRow(String(snap.laps.length + 1), split, nowTotal, true));
     for (let i = snap.laps.length - 1; i >= 0; i -= 1) {
       rows.push(lapRow(String(snap.laps[i].n), snap.laps[i].splitMs, snap.laps[i].totalMs, false));
     }
@@ -1843,6 +1856,10 @@ export function mountTimer(container, options = {}) {
     const mins = Math.round(rewindTotal / 60000);
     showToast(mins >= 1 ? `Back ${mins} min` : 'Back to the start');
     try { navigator.vibrate?.(15); } catch { /* ignore */ }
+  });
+  lapBtn.addEventListener('click', () => {
+    alerts.unlock();
+    focusedTimer().lap();
   });
   skipBtn.addEventListener('click', () => {
     alerts.unlock();

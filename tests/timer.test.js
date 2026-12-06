@@ -421,3 +421,28 @@ test('countdown count-up at zero can be switched off and on, even mid-run', () =
   h2.advance(8000);
   assert.equal(h2.timer.getSnapshot().phase.type, 'overtime');
 });
+
+test('countdown laps: count, splits, keep going into overtime, clear on reset', () => {
+  const h = harness({ mode: 'countdown', durationMs: 10000, countdownOvertime: true });
+  h.timer.start();
+  h.advance(3000); h.timer.lap();
+  h.advance(4000); h.timer.lap();
+  let snap = h.timer.getSnapshot();
+  assert.equal(snap.laps.length, 2);
+  assert.deepEqual(snap.laps.map((l) => l.splitMs), [3000, 4000]);
+  h.advance(6000); // 13 s: past zero, counting up
+  assert.equal(h.timer.getSnapshot().phase.type, 'overtime');
+  h.timer.lap();
+  snap = h.timer.getSnapshot();
+  assert.equal(snap.laps.length, 3);
+  assert.equal(snap.laps[2].totalMs, 13000);
+  assert.equal(snap.laps[2].splitMs, 6000);
+  h.timer.reset ? h.timer.reset() : h.timer.restart();
+  assert.equal(h.timer.getSnapshot().laps.length, 0);
+});
+
+test('laps are ignored on interval timers', () => {
+  const h = harness({ mode: 'interval', workMs: 5000, restMs: 5000, warmupMs: 0, rounds: 2 });
+  h.timer.start(); h.advance(1000); h.timer.lap();
+  assert.equal(h.timer.getSnapshot().laps.length, 0);
+});

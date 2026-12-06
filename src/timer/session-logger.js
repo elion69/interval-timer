@@ -25,6 +25,7 @@ export function createSessionLogger({ rack, log, labelOf = () => '', noteOf = ()
       elapsed: snap.totalElapsedMs,
       overtimeMs: snap.overtimeMs || 0,
       durationMs: snap.totalDurationMs,
+      lapSplitsMs: Array.isArray(snap.laps) ? snap.laps.map((lap) => Math.round(lap.splitMs)) : [],
     };
   }
 
@@ -92,6 +93,8 @@ export function createSessionLogger({ rack, log, labelOf = () => '', noteOf = ()
       restS: l.restMs != null ? l.restMs / 1000 : null,
       roundsDone: completed ? (l.rounds ?? l.round ?? 0) : Math.max(0, (l.round || 1) - 1),
       roundsPlanned: l.rounds ?? null,
+      laps: (l.lapSplitsMs || []).length,
+      lapSplitsMs: l.lapSplitsMs || [],
     };
     try { onSession(record); } catch { /* history must not stop the timer */ }
     if (!completed && activeS < minActiveS) return; // a quick start-and-stop is not a workout
@@ -109,6 +112,7 @@ export function createSessionLogger({ rack, log, labelOf = () => '', noteOf = ()
       extra: {
         ...(note ? { note } : {}),
         ...(overtimeMs > 0 ? { overtime_s: Math.round(overtimeMs / 1000) } : {}),
+        ...(record.laps ? { laps: record.laps, lap_splits_s: record.lapSplitsMs.map((ms) => Math.round(ms / 100) / 10).join(' ') } : {}),
       },
     }));
   }
