@@ -8,7 +8,7 @@ import { createWakeLock } from './wake.js';
 import { SOUND_CHOICES } from './sounds.js';
 import { createTray, clockIn } from './tray.js';
 import { loadState, normalizeSaved, saveState } from './storage.js';
-import { BUILTIN_PRESETS, chipLabel, configsEqual } from './presets.js';
+import { BUILTIN_PRESETS, chipLabel, configsEqual, autoName, followName, mergePresets, shortFor } from './presets.js';
 import { digitsToMs, formatElapsedHMS, formatHMS, formatPart, formatPhase, formatStopwatch, msToDigits } from './format.js';
 import { startRemoteCommands } from './remote.js';
 
@@ -144,6 +144,10 @@ export function mountTimer(container, options = {}) {
         <div class="go-sheet" role="dialog" aria-modal="true" aria-label="Timer settings" tabindex="-1">
           <div class="go-handle"></div>
           <h2 data-testid="sheet-title">Setup</h2>
+          <label class="go-name-field" data-workout-name hidden>
+            <span class="go-field-label">Name</span>
+            <input data-testid="workout-name" maxlength="24" placeholder="Name this workout" enterkeyhint="done" autocomplete="off">
+          </label>
           <div class="go-segment" role="group" aria-label="Mode">
             <button type="button" data-mode="countdown" aria-pressed="false">Countdown</button>
             <button type="button" data-mode="interval" aria-pressed="true">Intervals</button>
@@ -215,7 +219,7 @@ export function mountTimer(container, options = {}) {
           <div class="go-summary" data-testid="summary"></div>
           <span class="go-field-label">Presets</span>
           <div class="go-presets" data-testid="presets"></div>
-          <div class="go-save">
+          <div class="go-save" data-setup-save>
             <input data-testid="preset-name" maxlength="24" placeholder="Name this setup" enterkeyhint="done" autocomplete="off">
             <button type="button" data-testid="preset-save">Save</button>
           </div>
@@ -406,6 +410,11 @@ export function mountTimer(container, options = {}) {
   const summary = q('[data-testid="summary"]');
   const presetBox = q('[data-testid="presets"]');
   const nameInput = q('[data-testid="preset-name"]');
+  const workoutNameRow = q('[data-workout-name]');
+  const workoutNameInput = q('[data-testid="workout-name"]');
+  const setupSaveRow = q('[data-setup-save]');
+  let nameTouched = false;
+  let nameBasis = null;
   const toast = q('[data-testid="toast"]');
   const installBtn = q('[data-testid="install"]');
 
@@ -517,14 +526,17 @@ export function mountTimer(container, options = {}) {
   }
 
   function presets() {
-    return [...BUILTIN_PRESETS.filter((p) => !hiddenBuiltins.includes(p.id)), ...customPresets];
+    return mergePresets(customPresets, hiddenBuiltins);
   }
 
   /** Delete a preset/workout (built-in ones are hidden, and can be restored). Undo for a few seconds. */
   function removePreset(preset) {
     const before = { customPresets: [...customPresets], hiddenBuiltins: [...hiddenBuiltins] };
     if (preset.builtin) hiddenBuiltins = [...new Set([...hiddenBuiltins, preset.id])];
-    else customPresets = customPresets.filter((item) => item.id !== preset.id);
+    else {
+      customPresets = customPresets.filter((item) => item.id !== preset.id);
+      if (preset.replaces) hiddenBuiltins = [...new Set([...hiddenBuiltins, preset.replaces])];
+    }
     persist();
     repaintPresetViews();
     showToast(`Deleted “${preset.name}”`, {
@@ -920,6 +932,10 @@ export function mountTimer(container, options = {}) {
       up.disabled = draft[key] >= maxMs;
     }
     summary.textContent = summaryText(draft);
+    if (isWorkoutIntent() && !nameTouched && nameBasis) {
+      workoutNameInput.value = followName(workoutNameInput.value, nameBasis, draft).slice(0, 24);
+      nameBasis = cloneConfig(draft);
+    }
     for (const btn of quickBox.children) {
       btn.setAttribute('aria-pressed', String(Number(btn.dataset.seconds) * 1000 === draft.durationMs));
     }
@@ -1025,6 +1041,10 @@ export function mountTimer(container, options = {}) {
       apply.setAttribute('aria-label', preset.name);
       apply.addEventListener('click', () => {
         draft = cloneConfig(preset.config);
+        if (isWorkoutIntent() && !nameTouched) {
+          workoutNameInput.value = preset.name;
+          nameBasis = cloneConfig(preset.config);
+        }
         onEdit();
       });
       row.appendChild(apply);
@@ -1106,8 +1126,18 @@ export function mountTimer(container, options = {}) {
     if (!open) settingsBtn.focus();
   }
 
+  function isWorkoutIntent() {
+    return intent === 'save-edit' || intent === 'save-copy' || intent === 'save-new';
+  }
+
+  function showWorkoutName(on) {
+    workoutNameRow.hidden = !on;
+    setupSaveRow.hidden = on;
+  }
+
   function openSheet() {
     intent = 'edit';
+    showWorkoutName(false);
     draft = cloneConfig(focusedTimer().getSnapshot().config);
     dirty = false;
     const status = focusedTimer().getSnapshot().status;
@@ -1136,6 +1166,7 @@ export function mountTimer(container, options = {}) {
       return;
     }
     intent = 'add';
+    showWorkoutName(false);
     draft = draftForNew();
     dirty = true;
     warn.hidden = true;
@@ -1225,7 +1256,11 @@ export function mountTimer(container, options = {}) {
     warn.hidden = true;
     addNote.hidden = true;
     removeBtn.hidden = true;
-    nameInput.value = preset.name;
+    nameInput.value = '';
+    workoutNameInput.value = preset.name;
+    nameTouched = false;
+    nameBasis = cloneConfig(preset.config);
+    showWorkoutName(true);
     paintPresets();
     sheetTitle.textContent = 'Edit workout';
     doneBtn.textContent = 'Save';
@@ -1243,6 +1278,10 @@ export function mountTimer(container, options = {}) {
     addNote.hidden = true;
     removeBtn.hidden = true;
     nameInput.value = '';
+    workoutNameInput.value = autoName(draft);
+    nameTouched = false;
+    nameBasis = cloneConfig(draft);
+    showWorkoutName(true);
     paintPresets();
     sheetTitle.textContent = 'New workout';
     doneBtn.textContent = 'Save';
@@ -1252,20 +1291,27 @@ export function mountTimer(container, options = {}) {
   }
 
   function saveWorkoutFromDraft() {
-    const name = nameInput.value.trim().slice(0, 24) || chipLabel(draft, presets());
+    const name = workoutNameInput.value.trim().slice(0, 24) || autoName(draft);
     const record = {
       id: intent === 'save-edit' && editingWorkoutId ? editingWorkoutId : `custom-${Date.now()}`,
       name,
-      short: name.slice(0, 12),
+      short: shortFor(name, draft).slice(0, 12),
       builtin: false,
       config: cloneConfig(draft),
     };
+    // Editing a built-in swaps the edited one into its place instead of adding a look-alike copy.
+    const replaces = intent === 'save-copy' && editingPreset?.builtin
+      ? editingPreset.id
+      : (intent === 'save-edit' ? editingPreset?.replaces : undefined);
+    if (replaces) record.replaces = replaces;
     if (intent === 'save-edit' && editingWorkoutId) {
       customPresets = customPresets.map((item) => (item.id === editingWorkoutId ? record : item));
     } else {
-      customPresets = [...customPresets, record].slice(-24);
+      customPresets = [...customPresets.filter((item) => !replaces || item.replaces !== replaces), record].slice(-24);
     }
-    nameInput.value = '';
+    workoutNameInput.value = '';
+    nameTouched = false;
+    nameBasis = null;
     editingWorkoutId = null;
     persist();
     showToast(`Saved “${name}”`);
@@ -1905,6 +1951,15 @@ export function mountTimer(container, options = {}) {
     onEdit();
   });
   q('[data-testid="preset-save"]').addEventListener('click', savePreset);
+  workoutNameInput.addEventListener('input', () => {
+    nameTouched = true;
+  });
+  workoutNameInput.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      workoutNameInput.blur();
+    }
+  });
   nameInput.addEventListener('keydown', (event) => {
     if (event.key === 'Enter') {
       event.preventDefault();

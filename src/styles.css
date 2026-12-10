@@ -768,6 +768,20 @@ button, input { font-family: inherit; }
   margin-bottom: 12px;
 }
 
+.go-save[hidden],
+.go-name-field[hidden] { display: none; }
+
+.go-name-field {
+  display: block;
+  margin: 0 0 16px;
+}
+
+.go-name-field input {
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.go-name-field input,
 .go-save input {
   min-height: 44px;
   border-radius: 12px;

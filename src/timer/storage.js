@@ -1,4 +1,4 @@
-import { DEFAULT_CONFIG } from './presets.js';
+import { DEFAULT_CONFIG, autoName } from './presets.js';
 import { normalizePrefs } from './prefs.js';
 
 const KEY = 'go-timer.v1';
@@ -72,14 +72,25 @@ export function normalizeSaved(data) {
 
 function cleanPreset(preset) {
   if (!preset || typeof preset !== 'object' || !preset.config) return null;
-  const name = String(preset.name || 'Custom').slice(0, 24);
-  return {
+  let name = String(preset.name || 'Custom').slice(0, 24);
+  let short = String(preset.short || name).slice(0, 12);
+  // Older saves kept a time-only name ("5:00") after the time was changed. Fix it to match.
+  const config = cleanConfig(preset.config);
+  const timeOnly = /^\d+:\d{2}(:\d{2})?( x \d+)?$/.test(name);
+  const describable = config.mode === 'countdown' || (config.mode === 'interval' && !(config.restMs > 0) && config.rounds != null);
+  if (timeOnly && describable && name !== autoName(config)) {
+    if (short === name.slice(0, 12)) short = autoName(config).slice(0, 12);
+    name = autoName(config);
+  }
+  const out = {
     id: String(preset.id || `custom-${Date.now()}`),
     name,
-    short: String(preset.short || name).slice(0, 12),
+    short,
     builtin: false,
     config: preset.config,
   };
+  if (typeof preset.replaces === 'string' && preset.replaces) out.replaces = preset.replaces;
+  return out;
 }
 
 function fallback() {

@@ -446,3 +446,33 @@ test('laps are ignored on interval timers', () => {
   h.timer.start(); h.advance(1000); h.timer.lap();
   assert.equal(h.timer.getSnapshot().laps.length, 0);
 });
+
+test('workout names follow their settings', async () => {
+  const { autoName, followName, mergePresets } = await import('../src/timer/presets.js');
+  const five = BUILTIN_PRESETS.find((p) => p.id === '5min');
+  const six = { ...five.config, durationMs: 360_000 };
+  assert.equal(autoName(five.config), '5:00');
+  assert.equal(followName('5:00', five.config, six), '6:00');
+  const fx10 = BUILTIN_PRESETS.find((p) => p.id === '5x10');
+  assert.equal(autoName(fx10.config), '5:00 x 10');
+  assert.equal(followName('5:00 x 10', fx10.config, { ...fx10.config, rounds: 12 }), '5:00 x 12');
+  assert.equal(followName('Legs 5:00 x 10', fx10.config, { ...fx10.config, workMs: 240_000 }), 'Legs 4:00 x 10');
+  assert.equal(followName('Tabata', BUILTIN_PRESETS[2].config, { ...BUILTIN_PRESETS[2].config, rounds: 9 }), 'Tabata');
+  assert.equal(autoName(BUILTIN_PRESETS.find((p) => p.id === '20-5').config), '20 on / 5 off');
+  // an edited built-in takes the built-in's place
+  const edited = { id: 'custom-1', name: '6:00', short: '6:00', builtin: false, config: six, replaces: '5min' };
+  const list = mergePresets([edited], []);
+  assert.equal(list.filter((p) => p.name === '5:00').length, 0);
+  assert.equal(list.findIndex((p) => p.id === 'custom-1'), BUILTIN_PRESETS.findIndex((p) => p.id === '5min'));
+});
+
+test('old saves with a stale time name get fixed', async () => {
+  const { normalizeSaved } = await import('../src/timer/storage.js');
+  const saved = normalizeSaved({ customPresets: [
+    { id: 'c1', name: '5:00', short: '5:00', config: { mode: 'countdown', durationMs: 360_000 } },
+    { id: 'c2', name: 'Morning', short: 'Morning', config: { mode: 'countdown', durationMs: 360_000 } },
+  ] });
+  assert.equal(saved.customPresets[0].name, '6:00');
+  assert.equal(saved.customPresets[0].short, '6:00');
+  assert.equal(saved.customPresets[1].name, 'Morning');
+});

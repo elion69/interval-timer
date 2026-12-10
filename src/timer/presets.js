@@ -98,3 +98,72 @@ export function chipLabel(config, presets = BUILTIN_PRESETS) {
   if (config.restMs > 0) return `${formatPart(config.workMs)}/${formatPart(config.restMs)}`;
   return formatShort(config.workMs);
 }
+
+/** Clock-style time for workout names: 6:00, 0:30, 1:05:00. */
+export function timeName(ms) {
+  const s = Math.max(0, Math.round((Number(ms) || 0) / 1000));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const r = String(s % 60).padStart(2, '0');
+  return h ? `${h}:${String(m).padStart(2, '0')}:${r}` : `${m}:${r}`;
+}
+
+function onOffPart(ms) {
+  const s = Math.round((Number(ms) || 0) / 1000);
+  return s >= 60 && s % 60 === 0 ? String(s / 60) : timeName(ms);
+}
+
+/** The name a workout gets when nobody typed one — it describes the settings. */
+export function autoName(config) {
+  if (!config) return 'Custom';
+  if (config.mode === 'stopwatch') return 'Stopwatch';
+  if (config.mode === 'countdown') return timeName(config.durationMs);
+  if (config.restMs > 0) return `${onOffPart(config.workMs)} on / ${onOffPart(config.restMs)} off`;
+  if (config.rounds == null) return `${timeName(config.workMs)} repeating`;
+  return `${timeName(config.workMs)} x ${config.rounds}`;
+}
+
+/**
+ * Keep a workout's name in step with its settings while it's being edited.
+ * A name that just describes the old settings ("5:00", "5:00 x 10") is rewritten for the new ones;
+ * a time or round count inside a custom name is swapped; anything else is left alone.
+ */
+export function followName(name, from, to) {
+  const current = String(name || '');
+  if (!from || !to) return current;
+  if (!current.trim() || current === autoName(from)) return autoName(to);
+  if (from.mode !== to.mode) return current;
+  let out = current;
+  const key = to.mode === 'countdown' ? 'durationMs' : 'workMs';
+  if (to.mode !== 'stopwatch' && from[key] !== to[key]) {
+    const oldTime = timeName(from[key]);
+    if (out.includes(oldTime)) out = out.split(oldTime).join(timeName(to[key]));
+  }
+  if (to.mode === 'interval' && from.rounds != null && to.rounds != null && from.rounds !== to.rounds) {
+    out = out.replace(new RegExp(`(\\bx ?)${from.rounds}\\b`), `$1${to.rounds}`);
+  }
+  return out;
+}
+
+/** Short chip text for a saved workout. */
+export function shortFor(name, config) {
+  return name.length <= 10 ? name : chipLabel(config, []);
+}
+
+/**
+ * Built-ins in their usual order, with any the user edited swapped in place,
+ * then the user's own workouts.
+ */
+export function mergePresets(customPresets = [], hiddenBuiltins = []) {
+  const out = [];
+  for (const builtin of BUILTIN_PRESETS) {
+    const edited = customPresets.find((preset) => preset.replaces === builtin.id);
+    if (edited) out.push(edited);
+    else if (!hiddenBuiltins.includes(builtin.id)) out.push(builtin);
+  }
+  const builtinIds = new Set(BUILTIN_PRESETS.map((preset) => preset.id));
+  for (const preset of customPresets) {
+    if (!preset.replaces || !builtinIds.has(preset.replaces)) out.push(preset);
+  }
+  return out;
+}
