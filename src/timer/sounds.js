@@ -272,3 +272,294 @@ export function createKeepAlive(ctx) {
     },
   };
 }
+
+/**
+ * Chrome on Android registers an AudioContext as ambient audio and does not
+ * request audio focus for it. From Android 12 the system fades any app that
+ * does not hold focus, which is why a video quiets the timer.
+ *
+ * A looping media element longer than 5 seconds is persistent playback:
+ * Chrome requests AUDIOFOCUS_GAIN and keeps that focus in the background.
+ * The timer's Web Audio then stays at full volume, because the fade applies
+ * to the app that lost focus. Shorter clips only duck, and Android drops
+ * that kind of focus when the screen is on another app.
+ *
+ * `navigator.audioSession` is how Safari (and, later, Chrome) is told the
+ * same thing. "playback" is exclusive and is not ducked. "ambient" is the
+ * type platforms are allowed to fade, which is what this app used to ask for.
+ */
+export const PERSISTENT_MEDIA_AFTER_SECONDS = 5;
+export const FOCUS_LOOP_SECONDS = 8;
+export const AUDIO_SESSION_TYPE = 'playback';
+
+/** PCM WAV of a quiet tone. Not silence and not muted: Chrome will not take focus for those. */
+export function focusLoopWav(sampleRate = 8000) {
+  const samples = sampleRate * FOCUS_LOOP_SECONDS;
+  const dataBytes = samples * 2;
+  const buffer = new ArrayBuffer(44 + dataBytes);
+  const view = new DataView(buffer);
+  const write = (offset, text) => {
+    for (let i = 0; i < text.length; i += 1) view.setUint8(offset + i, text.charCodeAt(i));
+  };
+  write(0, 'RIFF');
+  view.setUint32(4, 36 + dataBytes, true);
+  write(8, 'WAVE');
+  write(12, 'fmt ');
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  write(36, 'data');
+  view.setUint32(40, dataBytes, true);
+  // Quiet noise, about -50 dB. A pure tone would hum for the whole workout.
+  // Digital silence or a muted element does not take audio focus.
+  let seed = 0x6d2b79f5;
+  for (let i = 0; i < samples; i += 1) {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    const unit = ((seed >>> 8) & 0xffff) / 32768 - 1;
+    view.setInt16(44 + i * 2, Math.round(unit * 90), true);
+  }
+  return new Uint8Array(buffer);
+}
+
+/** Seconds of audio in a PCM WAV written by focusLoopWav. */
+export function wavDurationSeconds(bytes) {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const rate = view.getUint32(24, true);
+  const channels = view.getUint16(22, true);
+  const bits = view.getUint16(34, true);
+  const dataBytes = view.getUint32(40, true);
+  return dataBytes / (rate * channels * (bits / 8));
+}
+
+function claimAudioSession(active) {
+  try {
+    const session = typeof navigator !== 'undefined' ? navigator.audioSession : null;
+    if (!session) return;
+    const next = active ? AUDIO_SESSION_TYPE : 'auto';
+    if (session.type !== next) session.type = next;
+  } catch {
+    /* the type is unsupported, or this browser has no audio session */
+  }
+}
+
+function publishMediaSession(active) {
+  const session = typeof navigator !== 'undefined' ? navigator.mediaSession : undefined;
+  if (!session) return;
+  try {
+    if (!active) {
+      session.playbackState = 'none';
+      session.metadata = null;
+      return;
+    }
+    if (typeof MediaMetadata === 'function') {
+      session.metadata = new MediaMetadata({ title: 'Interval Timer', artist: 'Timer running' });
+    }
+    session.playbackState = 'playing';
+  } catch {
+    /* ignore */
+  }
+}
+
+/**
+ * Holds audio focus for as long as the timer wants to be heard.
+ * Safe to construct where there is no <audio> element (tests, embedders).
+ */
+export function createFocusHold({ onPlaying } = {}) {
+  let wanted = false;
+  let started = false;
+  let el = null;
+  let url = null;
+  let retryTimer = null;
+  let arming = false;
+  let onVisibility = null;
+  let onSession = null;
+
+  function clearRetry() {
+    if (retryTimer) {
+      clearTimeout(retryTimer);
+      retryTimer = null;
+    }
+  }
+
+  function scheduleRetry(delay) {
+    if (!wanted || retryTimer) return;
+    retryTimer = setTimeout(() => {
+      retryTimer = null;
+      play();
+    }, delay);
+  }
+
+  function element() {
+    if (el) return el;
+    if (typeof Audio === 'undefined') return null;
+    const bytes = focusLoopWav();
+    const blob = new Blob([bytes], { type: 'audio/wav' });
+    url = URL.createObjectURL(blob);
+    el = new Audio();
+    el.loop = true;
+    el.preload = 'auto';
+    el.volume = 1;
+    el.muted = false;
+    el.playsInline = true;
+    el.setAttribute('playsinline', '');
+    el.src = url;
+    el.addEventListener('playing', () => {
+      started = true;
+      arming = false;
+      clearRetry();
+      publishMediaSession(true);
+      onPlaying?.();
+    });
+    el.addEventListener('pause', () => {
+      // The system took focus (a video, a call). Take it back while a timer
+      // is still supposed to be heard. stop() clears `started` first so this
+      // does not fight our own pause.
+      if (wanted && started) scheduleRetry(1500);
+    });
+    el.addEventListener('ended', () => {
+      if (wanted) scheduleRetry(300);
+    });
+    try {
+      const session = navigator.mediaSession;
+      session?.setActionHandler?.('pause', () => {
+        // The notification's pause button would drop audio focus and the
+        // phone would fade the cues. Keep the timer heard while it is running.
+        if (!wanted) return;
+        play();
+        publishMediaSession(true);
+      });
+      session?.setActionHandler?.('play', () => {
+        if (!wanted) return;
+        play();
+        publishMediaSession(true);
+      });
+    } catch {
+      /* this browser has no media session actions */
+    }
+    return el;
+  }
+
+  function startPlayback() {
+    const node = element();
+    if (!node || !wanted) return;
+    if (!node.paused && !node.ended && node.currentTime > 0) return;
+    let pending;
+    try {
+      pending = node.play();
+    } catch {
+      scheduleRetry(1500);
+      return;
+    }
+    pending?.catch?.((err) => {
+      if (!wanted) return;
+      // Autoplay blocked until the next tap. unlock() calls kick().
+      if (err && err.name === 'NotAllowedError') return;
+      scheduleRetry(1500);
+    });
+  }
+
+  function play() {
+    if (!wanted) return;
+    claimAudioSession(true);
+    const node = element();
+    if (!node) return;
+    const known = Number.isFinite(node.duration) && node.duration > PERSISTENT_MEDIA_AFTER_SECONDS;
+    if (node.readyState >= 1 && known) {
+      startPlayback();
+      return;
+    }
+    if (arming) return;
+    arming = true;
+    const go = () => {
+      arming = false;
+      node.removeEventListener('loadedmetadata', go);
+      if (wanted) startPlayback();
+    };
+    node.addEventListener('loadedmetadata', go);
+    // If the length never arrives, play anyway. Unknown length is also
+    // persistent focus in Chrome, so the cues still are not the ducked party.
+    setTimeout(go, 400);
+  }
+
+  function stop() {
+    clearRetry();
+    started = false;
+    arming = false;
+    try { el?.pause(); } catch { /* already stopped */ }
+    publishMediaSession(false);
+    claimAudioSession(false);
+  }
+
+  function listen() {
+    if (typeof document === 'undefined' || onVisibility) return;
+    onVisibility = () => {
+      if (wanted) play();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    try {
+      const session = navigator.audioSession;
+      if (session?.addEventListener) {
+        onSession = () => {
+          if (wanted) play();
+        };
+        session.addEventListener('statechange', onSession);
+      }
+    } catch {
+      /* ignore */
+    }
+  }
+
+  function unlisten() {
+    if (onVisibility && typeof document !== 'undefined') {
+      document.removeEventListener('visibilitychange', onVisibility);
+    }
+    onVisibility = null;
+    try {
+      if (onSession && navigator.audioSession?.removeEventListener) {
+        navigator.audioSession.removeEventListener('statechange', onSession);
+      }
+    } catch {
+      /* ignore */
+    }
+    onSession = null;
+  }
+
+  return {
+    setWanted(on) {
+      const next = !!on;
+      if (next) listen();
+      if (next === wanted) {
+        if (next) play();
+        return;
+      }
+      wanted = next;
+      if (wanted) play();
+      else stop();
+    },
+    /** Call from a tap so a previously blocked play() can start. */
+    kick() {
+      if (wanted) play();
+    },
+    close() {
+      wanted = false;
+      stop();
+      unlisten();
+      try {
+        el?.removeAttribute('src');
+        el?.load?.();
+      } catch {
+        /* ignore */
+      }
+      if (url) URL.revokeObjectURL(url);
+      url = null;
+      el = null;
+    },
+    get wanted() {
+      return wanted;
+    },
+  };
+}

@@ -4,7 +4,7 @@ import { planCue, createEndGate, scheduleElapsed } from '../src/timer/audio.js';
 import { roundPhrase } from '../src/timer/voice.js';
 import { DEFAULT_PREFS, normalizePrefs } from '../src/timer/prefs.js';
 import { normalizeSaved } from '../src/timer/storage.js';
-import { SOUND_CHOICES } from '../src/timer/sounds.js';
+import { AUDIO_SESSION_TYPE, FOCUS_LOOP_SECONDS, PERSISTENT_MEDIA_AFTER_SECONDS, SOUND_CHOICES, createFocusHold, focusLoopWav, wavDurationSeconds } from '../src/timer/sounds.js';
 
 const work = (round) => ({ kind: 'phase', phase: { type: 'work', round } });
 
@@ -125,6 +125,30 @@ test('every phrase the timer says has a recorded clip', () => {
   assert.equal(clipKey('Done'), 'done');
   assert.equal(clipKey('Round 101'), null);
   for (const key of CLIP_KEYS) assert.ok(existsSync(new URL(`../public/voice/${key}.ogg`, import.meta.url)), key);
+});
+
+test('the focus clip is long enough that Chrome treats it as playback, not a short duck', () => {
+  assert.equal(AUDIO_SESSION_TYPE, 'playback');
+  assert.ok(FOCUS_LOOP_SECONDS > PERSISTENT_MEDIA_AFTER_SECONDS);
+  const wav = focusLoopWav();
+  assert.equal(String.fromCharCode(...wav.slice(0, 4)), 'RIFF');
+  const seconds = wavDurationSeconds(wav);
+  assert.ok(seconds > PERSISTENT_MEDIA_AFTER_SECONDS, `duration ${seconds}`);
+  assert.equal(seconds, FOCUS_LOOP_SECONDS);
+  const view = new DataView(wav.buffer, wav.byteOffset, wav.byteLength);
+  let energy = 0;
+  for (let i = 44; i < wav.byteLength; i += 2) energy += Math.abs(view.getInt16(i, true));
+  assert.ok(energy > 1000, 'a silent clip does not take audio focus');
+});
+
+test('focus hold does nothing harmful where the page has no audio element', () => {
+  const hold = createFocusHold();
+  hold.setWanted(true);
+  hold.kick();
+  hold.setWanted(false);
+  hold.setWanted(false);
+  hold.close();
+  assert.equal(hold.wanted, false);
 });
 
 test('deleted built-in presets are remembered', () => {
