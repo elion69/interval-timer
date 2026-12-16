@@ -278,6 +278,7 @@ export function mountTimer(container, options = {}) {
             <span class="go-field-label">Volume <b data-testid="volume-value">85%</b></span>
             <input type="range" class="go-volume" min="0" max="100" step="5" data-testid="pref-volume" aria-label="Volume">
           </div>
+          <p class="go-note">While a timer is running, its sounds stay at this volume when a video or song is playing. The phone may pause or quiet that other audio until you stop or mute the timer.</p>
           <div class="go-switch-row go-pref-row">
             <span>Keep running with the screen off</span>
             <button type="button" class="go-switch" data-pref="keepAlive" data-testid="pref-keep-alive" role="switch" aria-checked="true" aria-label="Keep running with the screen off"><i></i></button>
@@ -295,7 +296,7 @@ export function mountTimer(container, options = {}) {
             <button type="button" class="go-switch" data-pref="remoteListen" data-testid="pref-remote-listen" role="switch" aria-checked="true" aria-label="Listen for remote starts in the background"><i></i></button>
           </div>
           <p class="go-note">With this on, Captain or Claude can start a timer while you're in another app or the screen is off. Open the timer once and tap anything; after that, leave it running in the background (don't swipe it away). It uses the same very quiet sound to stay awake.</p>
-          <p class="go-note">With this on, a very quiet background sound keeps the timer firing while the phone is locked. It plays alongside your music instead of stopping it. Turn the phone's media volume up: the timer uses it.</p>
+          <p class="go-note">With this on, a very quiet background sound keeps the timer firing while the phone is locked. Turn the phone's media volume up: the timer uses it.</p>
           <p class="go-note">The voice and sounds are for the timer in front. Extra timers in the stack keep their own short beeps.</p>
           <div class="go-activity" data-testid="activity-log">
             <span class="go-field-label">Workout log</span>
@@ -1457,7 +1458,9 @@ export function mountTimer(container, options = {}) {
 
   /** Stay awake while a timer runs, or while listening for remote starts. */
   function keepAwake() {
-    alerts.setRunning(rack.anyRunning() || !!alerts.prefs.remoteListen);
+    const running = rack.anyRunning();
+    alerts.setRunning(running || !!alerts.prefs.remoteListen);
+    alerts.setAudible(running);
   }
 
   function onRackChange() {

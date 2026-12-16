@@ -3,7 +3,7 @@
  * and a quiet keep-alive so the timer keeps running with the screen off.
  */
 
-import { createKeepAlive, createOutput, playFinish, playSound, playTick } from './sounds.js';
+import { createFocusHold, createKeepAlive, createOutput, playFinish, playSound, playTick } from './sounds.js';
 import { createVoice, roundPhrase } from './voice.js';
 import { DEFAULT_PREFS, normalizePrefs } from './prefs.js';
 import { cuesBetween } from './timeline.js';
@@ -219,6 +219,16 @@ export function createAlerts(initialPrefs = DEFAULT_PREFS) {
   let output = null;
   let keepAlive = null;
   let wantAlive = false;
+  let timersAudible = false;
+  let previewUntil = 0;
+  let previewTimer = 0;
+  const focus = createFocusHold({
+    onPlaying() {
+      if (ctx && (ctx.state === 'suspended' || ctx.state === 'interrupted')) {
+        ctx.resume().catch(() => {});
+      }
+    },
+  });
   const voice = createVoice();
   const endGate = createEndGate();
 
@@ -261,11 +271,24 @@ export function createAlerts(initialPrefs = DEFAULT_PREFS) {
     return buffer.duration;
   }
 
-  // Let the timer's sounds mix with music instead of taking it over, where the browser supports it.
-  try {
-    if (typeof navigator !== 'undefined' && navigator.audioSession) navigator.audioSession.type = 'ambient';
-  } catch {
-    /* not supported */
+  function updateFocus() {
+    const previewing = previewUntil > Date.now();
+    // Mute, or the volume slider at zero, is silence: give the speaker back.
+    // A preview can still take it for a few seconds so the test is audible.
+    const cues = sound && prefs.volume > 0 && timersAudible;
+    focus.setWanted(cues || previewing);
+  }
+
+  function holdFor(ms) {
+    if (prefs.volume <= 0) return;
+    previewUntil = Math.max(previewUntil, Date.now() + ms);
+    updateFocus();
+    clearTimeout(previewTimer);
+    previewTimer = setTimeout(updateFocus, Math.max(0, previewUntil - Date.now()) + 50);
+  }
+
+  function holdPreview() {
+    holdFor(8000);
   }
 
   function context() {
@@ -440,6 +463,8 @@ export function createAlerts(initialPrefs = DEFAULT_PREFS) {
     if (cue?.kind === 'tick' && overtime) return;
     if (overtime && cue?.kind !== 'complete') return;
     if (cue?.kind === 'complete' && !endGate.claim(o.id)) return;
+    // Keep focus through this cue, including the finish chime after the run has stopped.
+    if (sound && prefs.volume > 0) holdFor(3000);
     if (sound) {
       let actions = planCue(cue, { primary, rounds: o.rounds ?? null, prefs });
       if (primary && schedulerLive()) {
@@ -461,7 +486,9 @@ export function createAlerts(initialPrefs = DEFAULT_PREFS) {
       if (!sound) {
         voice.cancel();
         cancelSchedule();
+        previewUntil = 0;
       }
+      updateFocus();
     },
     syncSchedule,
     get scheduled() {
@@ -474,7 +501,18 @@ export function createAlerts(initialPrefs = DEFAULT_PREFS) {
       prefs = normalizePrefs({ ...prefs, ...next });
       output?.setVolume(prefs.volume);
       applyKeepAlive();
+      if (prefs.volume <= 0) previewUntil = 0;
+      updateFocus();
       return { ...prefs };
+    },
+    /**
+     * True while a timer is actually running (not merely listening for a remote start).
+     * Focus is held for the whole run because cues are already queued on the audio clock.
+     */
+    setAudible(on) {
+      timersAudible = !!on;
+      if (timersAudible) context();
+      updateFocus();
     },
     /** Running timers → keep the page alive in the background. */
     setRunning(on) {
@@ -495,14 +533,17 @@ export function createAlerts(initialPrefs = DEFAULT_PREFS) {
     unlock() {
       context();
       voice.unlock();
+      focus.kick();
     },
     preview(id) {
       const audio = context();
+      holdPreview();
       if (audio) playSound(audio, output.input, id);
     },
     /** Plays a short sample of the current countdown, start sound and round call. */
     previewVoice() {
       const audio = context();
+      holdPreview();
       const vol = Math.min(1, prefs.volume + 0.15);
       const at = (ms, fn) => setTimeout(fn, ms);
       const say = (text, opts) => {
@@ -522,6 +563,10 @@ export function createAlerts(initialPrefs = DEFAULT_PREFS) {
     play,
     close() {
       cancelSchedule();
+      clearTimeout(previewTimer);
+      previewUntil = 0;
+      timersAudible = false;
+      focus.close();
       keepAlive?.stop();
       voice.cancel();
       ctx?.close().catch(() => {});
