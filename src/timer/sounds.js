@@ -292,7 +292,14 @@ export const PERSISTENT_MEDIA_AFTER_SECONDS = 5;
 export const FOCUS_LOOP_SECONDS = 8;
 export const AUDIO_SESSION_TYPE = 'playback';
 
-/** PCM WAV of a quiet tone. Not silence and not muted: Chrome will not take focus for those. */
+/**
+ * Uncompressed 16-bit PCM WAV of digital silence.
+ * The element stays unmuted at volume 1, so Chrome still treats the loop as
+ * real playback and holds audio focus. The samples are exact zeros: on this
+ * phone any signal at all, even a 1-step dither, comes out of the speaker as
+ * a steady hiss (same finding as the Flamenco Metronome, sound test 9).
+ * An ArrayBuffer starts zero-filled, so the sample region is left untouched.
+ */
 export function focusLoopWav(sampleRate = 8000) {
   const samples = sampleRate * FOCUS_LOOP_SECONDS;
   const dataBytes = samples * 2;
@@ -314,14 +321,6 @@ export function focusLoopWav(sampleRate = 8000) {
   view.setUint16(34, 16, true);
   write(36, 'data');
   view.setUint32(40, dataBytes, true);
-  // Quiet noise, about -50 dB. A pure tone would hum for the whole workout.
-  // Digital silence or a muted element does not take audio focus.
-  let seed = 0x6d2b79f5;
-  for (let i = 0; i < samples; i += 1) {
-    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
-    const unit = ((seed >>> 8) & 0xffff) / 32768 - 1;
-    view.setInt16(44 + i * 2, Math.round(unit * 90), true);
-  }
   return new Uint8Array(buffer);
 }
 

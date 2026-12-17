@@ -136,9 +136,9 @@ test('the focus clip is long enough that Chrome treats it as playback, not a sho
   assert.ok(seconds > PERSISTENT_MEDIA_AFTER_SECONDS, `duration ${seconds}`);
   assert.equal(seconds, FOCUS_LOOP_SECONDS);
   const view = new DataView(wav.buffer, wav.byteOffset, wav.byteLength);
-  let energy = 0;
-  for (let i = 44; i < wav.byteLength; i += 2) energy += Math.abs(view.getInt16(i, true));
-  assert.ok(energy > 1000, 'a silent clip does not take audio focus');
+  let peak = 0;
+  for (let i = 44; i < wav.byteLength; i += 2) peak = Math.max(peak, Math.abs(view.getInt16(i, true)));
+  assert.equal(peak, 0, 'any non-zero sample hissed on the phone speaker');
 });
 
 test('focus hold does nothing harmful where the page has no audio element', () => {
