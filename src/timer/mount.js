@@ -8,7 +8,7 @@ import { createWakeLock } from './wake.js';
 import { SOUND_CHOICES } from './sounds.js';
 import { createTray, clockIn } from './tray.js';
 import { loadState, normalizeSaved, saveState } from './storage.js';
-import { BUILTIN_PRESETS, chipLabel, configsEqual, autoName, followName, mergePresets, shortFor } from './presets.js';
+import { BUILTIN_PRESETS, chipLabel, configsEqual, autoName, followName, mergePresets, orderPresets, shortFor } from './presets.js';
 import { digitsToMs, formatElapsedHMS, formatHMS, formatPart, formatPhase, formatStopwatch, msToDigits } from './format.js';
 import { startRemoteCommands } from './remote.js';
 
@@ -72,6 +72,7 @@ export function mountTimer(container, options = {}) {
   }
   let customPresets = saved.customPresets || [];
   let hiddenBuiltins = saved.hiddenBuiltins || [];
+  let presetOrder = saved.presetOrder || [];
   let wakeOn = false;
   let raf = 0;
   let toastTimer = 0;
@@ -237,7 +238,7 @@ export function mountTimer(container, options = {}) {
         <div class="go-sheet" role="dialog" aria-modal="true" aria-label="Presets" tabindex="-1" data-testid="preset-sheet">
           <div class="go-handle"></div>
           <h2>Presets</h2>
-          <p class="go-note">One tap loads it on the timer in front. 20/5 is 20:00 on and 5:00 off, four rounds.</p>
+          <p class="go-note">One tap loads it on the timer in front. Hold a row, or drag the grip, to move it. 20/5 is 20:00 on and 5:00 off, four rounds.</p>
           <div class="go-preset-list" data-testid="preset-list"></div>
           <div class="go-done-wrap">
             <button type="button" class="go-done" data-testid="preset-close">Close</button>
@@ -527,7 +528,7 @@ export function mountTimer(container, options = {}) {
   }
 
   function presets() {
-    return mergePresets(customPresets, hiddenBuiltins);
+    return orderPresets(mergePresets(customPresets, hiddenBuiltins), presetOrder);
   }
 
   /** Delete a preset/workout (built-in ones are hidden, and can be restored). Undo for a few seconds. */
@@ -580,6 +581,7 @@ export function mountTimer(container, options = {}) {
       prefs: alerts.prefs,
       customPresets,
       hiddenBuiltins,
+      presetOrder,
       focusId: rack.focusId,
       timers: rack.list().map((session) => ({
         id: session.id,
@@ -967,6 +969,112 @@ export function mountTimer(container, options = {}) {
   const presetSheet = q('[data-testid="preset-sheet"]');
   const presetList = q('[data-testid="preset-list"]');
 
+  let draggingLine = null;
+
+  function commitPresetOrder(ids) {
+    if (!ids.length || ids.join('|') === presets().map((preset) => preset.id).join('|')) return;
+    presetOrder = ids;
+    persist();
+    paintPresets();
+    if (presetBackdrop.classList.contains('is-open')) paintPresetList();
+    if (!workoutsEl.hidden) paintWorkouts();
+  }
+
+  function placeDragLine(list, wrap, clientY) {
+    const lines = [...list.children].filter((line) => line !== wrap && line.dataset.presetId);
+    let before = null;
+    for (const line of lines) {
+      const rect = line.getBoundingClientRect();
+      if (clientY < rect.top + rect.height / 2) {
+        before = line;
+        break;
+      }
+    }
+    if (before) list.insertBefore(wrap, before);
+    else {
+      const restore = list.querySelector('.go-restore');
+      if (restore) list.insertBefore(wrap, restore);
+      else list.appendChild(wrap);
+    }
+  }
+
+  function beginListDrag(wrap, event, list, scroller) {
+    if (draggingLine) return;
+    draggingLine = wrap;
+    wrap.classList.add('is-dragging');
+    try { wrap.setPointerCapture(event.pointerId); } catch { /* already gone */ }
+    let lastY = event.clientY;
+    let frame = 0;
+    const tick = () => {
+      frame = requestAnimationFrame(tick);
+      const rect = scroller.getBoundingClientRect();
+      if (lastY < rect.top + 72) scroller.scrollTop -= 10;
+      else if (lastY > rect.bottom - 80) scroller.scrollTop += 10;
+    };
+    const move = (ev) => {
+      lastY = ev.clientY;
+      ev.preventDefault();
+      placeDragLine(list, wrap, lastY);
+    };
+    const end = () => {
+      cancelAnimationFrame(frame);
+      wrap.classList.remove('is-dragging');
+      wrap.removeEventListener('pointermove', move);
+      wrap.removeEventListener('pointerup', end);
+      wrap.removeEventListener('pointercancel', end);
+      const ids = [...list.querySelectorAll('[data-preset-id]')].map((line) => line.dataset.presetId);
+      draggingLine = null;
+      commitPresetOrder(ids);
+    };
+    wrap.addEventListener('pointermove', move);
+    wrap.addEventListener('pointerup', end);
+    wrap.addEventListener('pointercancel', end);
+    frame = requestAnimationFrame(tick);
+    placeDragLine(list, wrap, lastY);
+  }
+
+  function holdToReorder(target, wrap, list, scroller) {
+    let suppressClick = false;
+    target.addEventListener('click', (event) => {
+      if (!suppressClick) return;
+      suppressClick = false;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    }, true);
+    target.addEventListener('pointerdown', (event) => {
+      if (event.button !== 0) return;
+      const startX = event.clientX;
+      const startY = event.clientY;
+      let holding = true;
+      let moved = false;
+      const stopWatch = () => {
+        holding = false;
+        clearTimeout(timer);
+        if (moved) suppressClick = true;
+        target.removeEventListener('pointermove', watch);
+        target.removeEventListener('pointerup', stopWatch);
+        target.removeEventListener('pointercancel', stopWatch);
+      };
+      const timer = setTimeout(() => {
+        if (!holding) return;
+        suppressClick = true;
+        stopWatch();
+        beginListDrag(wrap, event, list, scroller);
+      }, 420);
+      const watch = (ev) => {
+        if (Math.hypot(ev.clientX - startX, ev.clientY - startY) > 12) {
+          moved = true;
+          holding = false;
+          clearTimeout(timer);
+        }
+      };
+      target.addEventListener('pointermove', watch);
+      target.addEventListener('pointerup', stopWatch);
+      target.addEventListener('pointercancel', stopWatch);
+    });
+    target.addEventListener('contextmenu', (event) => event.preventDefault());
+  }
+
   function paintPresetList() {
     const current = backdrop.classList.contains('is-open') ? draft : focusedTimer().getSnapshot().config;
     presetList.replaceChildren();
@@ -980,9 +1088,64 @@ export function mountTimer(container, options = {}) {
       row.innerHTML = `<span class="go-preset-row-name"></span><span class="go-preset-row-detail"></span>`;
       row.querySelector('.go-preset-row-name').textContent = preset.name;
       row.querySelector('.go-preset-row-detail').textContent = presetDetail(preset.config);
-      row.addEventListener('click', () => applyPreset(preset));
+      let suppressClick = false;
+      row.addEventListener('click', (event) => {
+        if (suppressClick) {
+          suppressClick = false;
+          event.preventDefault();
+          return;
+        }
+        applyPreset(preset);
+      });
+      row.addEventListener('pointerdown', (event) => {
+        if (event.button !== 0) return;
+        const startX = event.clientX;
+        const startY = event.clientY;
+        let holding = true;
+        let moved = false;
+        const timer = setTimeout(() => {
+          if (!holding) return;
+          suppressClick = true;
+          stopWatch();
+          beginListDrag(wrap, event, presetList, presetSheet);
+        }, 420);
+        const watch = (ev) => {
+          if (Math.hypot(ev.clientX - startX, ev.clientY - startY) > 12) {
+            moved = true;
+            holding = false;
+            clearTimeout(timer);
+          }
+        };
+        const stopWatch = () => {
+          holding = false;
+          clearTimeout(timer);
+          if (moved) suppressClick = true;
+          row.removeEventListener('pointermove', watch);
+          row.removeEventListener('pointerup', stopWatch);
+          row.removeEventListener('pointercancel', stopWatch);
+        };
+        row.addEventListener('pointermove', watch);
+        row.addEventListener('pointerup', stopWatch);
+        row.addEventListener('pointercancel', stopWatch);
+      });
+      row.addEventListener('contextmenu', (event) => event.preventDefault());
+      const grip = document.createElement('button');
+      grip.type = 'button';
+      grip.className = 'go-preset-grip';
+      grip.setAttribute('aria-label', `Move ${preset.name}`);
+      grip.setAttribute('data-testid', 'preset-grip');
+      grip.innerHTML = '<svg viewBox="0 0 18 18" aria-hidden="true"><path fill="currentColor" d="M5 3.5h2.2v2.2H5zm5.8 0H13v2.2h-2.2zM5 7.9h2.2v2.2H5zm5.8 0H13v2.2h-2.2zM5 12.3h2.2V14.5H5zm5.8 0H13V14.5h-2.2z"/></svg>';
+      grip.addEventListener('pointerdown', (event) => {
+        if (event.button !== 0) return;
+        event.preventDefault();
+        suppressClick = true;
+        beginListDrag(wrap, event, presetList, presetSheet);
+      });
+      grip.addEventListener('click', (event) => event.preventDefault());
+      grip.addEventListener('contextmenu', (event) => event.preventDefault());
       const wrap = document.createElement('div');
       wrap.className = 'go-preset-line';
+      wrap.dataset.presetId = preset.id;
       const del = document.createElement('button');
       del.type = 'button';
       del.className = 'go-trash';
@@ -990,7 +1153,7 @@ export function mountTimer(container, options = {}) {
       del.setAttribute('data-testid', 'preset-delete');
       del.innerHTML = ICON.trash;
       del.addEventListener('click', () => removePreset(preset));
-      wrap.append(row, del);
+      wrap.append(grip, row, del);
       presetList.appendChild(wrap);
     }
     if (hiddenBuiltins.length) {
@@ -1199,9 +1362,10 @@ export function mountTimer(container, options = {}) {
     for (const preset of presets()) {
       const row = document.createElement('div');
       row.className = 'go-workout';
+      row.dataset.presetId = preset.id;
       row.innerHTML = `
         <button type="button" class="go-workout-play" data-act="play" aria-label="Start ${preset.name}">${ICON.play}</button>
-        <button type="button" class="go-workout-copy" data-act="open" aria-label="Start ${preset.name}">
+        <button type="button" class="go-workout-copy" data-act="open" aria-label="Start ${preset.name}. Hold and drag to reorder.">
           <span class="go-workout-name"></span>
           <span class="go-workout-time"></span>
         </button>
@@ -1211,8 +1375,10 @@ export function mountTimer(container, options = {}) {
       row.querySelector('.go-workout-name').textContent = preset.name;
       row.querySelector('.go-workout-time').textContent = workoutDuration(preset.config);
       row.querySelector('[data-act="play"]').addEventListener('click', () => playWorkout(preset));
+      const open = row.querySelector('[data-act="open"]');
+      holdToReorder(open, row, workoutList, workoutList);
       // The whole middle of the row (name, duration and the space around them) starts it too.
-      row.querySelector('[data-act="open"]').addEventListener('click', () => playWorkout(preset));
+      open.addEventListener('click', () => playWorkout(preset));
       row.querySelector('[data-act="edit"]').addEventListener('click', () => editWorkout(preset));
       row.querySelector('[data-act="more"]').addEventListener('click', () => openWorkoutMenu(preset));
       workoutList.appendChild(row);
@@ -1305,6 +1471,9 @@ export function mountTimer(container, options = {}) {
       ? editingPreset.id
       : (intent === 'save-edit' ? editingPreset?.replaces : undefined);
     if (replaces) record.replaces = replaces;
+    if (replaces && presetOrder.includes(replaces)) {
+      presetOrder = presetOrder.map((id) => (id === replaces ? record.id : id));
+    }
     if (intent === 'save-edit' && editingWorkoutId) {
       customPresets = customPresets.map((item) => (item.id === editingWorkoutId ? record : item));
     } else {

@@ -167,3 +167,37 @@ export function mergePresets(customPresets = [], hiddenBuiltins = []) {
   }
   return out;
 }
+
+/**
+ * Apply a saved order. An empty order leaves the list as it is, so existing
+ * presets stay put until someone moves them. Ids that are no longer in the
+ * list are skipped. Presets that are not in the order yet (a new save) stay
+ * in their current relative order, after the ones that were ordered.
+ */
+export function orderPresets(list, order) {
+  if (!Array.isArray(order) || order.length === 0) return list.slice();
+  const byId = new Map(list.map((preset) => [preset.id, preset]));
+  const seen = new Set();
+  const out = [];
+  for (const id of order) {
+    const preset = byId.get(id);
+    if (!preset || seen.has(preset.id)) continue;
+    seen.add(preset.id);
+    out.push(preset);
+  }
+  for (const preset of list) {
+    if (!seen.has(preset.id)) out.push(preset);
+  }
+  return out;
+}
+
+/** Move the id at fromIndex into toIndex. Out-of-range or a no-op returns a copy. */
+export function reorderIds(ids, fromIndex, toIndex) {
+  const next = ids.slice();
+  if (fromIndex < 0 || toIndex < 0 || fromIndex >= next.length || toIndex >= next.length || fromIndex === toIndex) {
+    return next;
+  }
+  const [item] = next.splice(fromIndex, 1);
+  next.splice(toIndex, 0, item);
+  return next;
+}

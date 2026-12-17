@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createIntervalTimer, planTimer } from '../src/timer/engine.js';
 import { digitsToMs, formatHMS, formatPhase, formatStopwatch } from '../src/timer/format.js';
-import { BUILTIN_PRESETS, chipLabel, configsEqual } from '../src/timer/presets.js';
+import { BUILTIN_PRESETS, chipLabel, configsEqual, mergePresets, orderPresets, reorderIds } from '../src/timer/presets.js';
 
 function harness(config) {
   let now = 1_000_000;
@@ -445,6 +445,28 @@ test('laps are ignored on interval timers', () => {
   const h = harness({ mode: 'interval', workMs: 5000, restMs: 5000, warmupMs: 0, rounds: 2 });
   h.timer.start(); h.advance(1000); h.timer.lap();
   assert.equal(h.timer.getSnapshot().laps.length, 0);
+});
+
+test('preset order stays put until a saved order moves them', () => {
+  const base = mergePresets([], []);
+  assert.deepEqual(orderPresets(base, []).map((preset) => preset.id), base.map((preset) => preset.id));
+  assert.deepEqual(orderPresets(base, null).map((preset) => preset.id), base.map((preset) => preset.id));
+  const flipped = orderPresets(base, ['stopwatch', '1m', 'tabata']);
+  assert.deepEqual(flipped.slice(0, 3).map((preset) => preset.id), ['stopwatch', '1m', 'tabata']);
+  assert.deepEqual(flipped.slice(3).map((preset) => preset.id), base.map((preset) => preset.id).filter((id) => !['stopwatch', '1m', 'tabata'].includes(id)));
+  const extra = { id: 'custom-9', name: 'Morning', short: 'Morning', builtin: false, config: base[0].config };
+  const withNew = orderPresets([...base, extra], ['5min', '1m']);
+  assert.equal(withNew.at(-1).id, 'custom-9');
+  assert.equal(reorderIds(['a', 'b', 'c'], 2, 0).join(','), 'c,a,b');
+  assert.deepEqual(reorderIds(['a', 'b'], 0, 0), ['a', 'b']);
+  assert.deepEqual(reorderIds(['a', 'b'], -1, 1), ['a', 'b']);
+});
+
+test('a saved preset order survives a reload and ignores junk', async () => {
+  const { normalizeSaved } = await import('../src/timer/storage.js');
+  assert.deepEqual(normalizeSaved(null).presetOrder, []);
+  const saved = normalizeSaved({ presetOrder: ['5min', '5min', 4, '1m'] });
+  assert.deepEqual(saved.presetOrder, ['5min', '1m']);
 });
 
 test('workout names follow their settings', async () => {
