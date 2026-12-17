@@ -59,12 +59,16 @@ export function normalizeSaved(data) {
   const hiddenBuiltins = Array.isArray(data?.hiddenBuiltins)
     ? [...new Set(data.hiddenBuiltins.filter((id) => typeof id === 'string'))].slice(0, 50)
     : [];
+  const presetOrder = Array.isArray(data?.presetOrder)
+    ? [...new Set(data.presetOrder.filter((id) => typeof id === 'string' && id))].slice(0, 40)
+    : [];
   const focusId = timers.some((timer) => timer.id === data?.focusId) ? data.focusId : timers[0].id;
   return {
     sound: data?.sound !== false,
     prefs: normalizePrefs(data?.prefs),
     customPresets,
     hiddenBuiltins,
+    presetOrder,
     focusId,
     timers,
   };
@@ -122,6 +126,7 @@ export function saveState(state) {
       prefs: normalized.prefs,
       customPresets: normalized.customPresets,
       hiddenBuiltins: normalized.hiddenBuiltins,
+      presetOrder: normalized.presetOrder,
       focusId: normalized.focusId,
       timers: normalized.timers,
     }));
