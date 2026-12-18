@@ -3,6 +3,9 @@ import { SOUND_IDS } from './sounds.js';
 /** How the last 3 seconds are marked: spoken numbers, clicks, or nothing. */
 export const COUNTDOWN_STYLES = ['voice', 'clicks', 'off'];
 
+/** Screen rotation: follow the phone, or hold upright / sideways. */
+export const ROTATION_MODES = ['auto', 'portrait', 'landscape'];
+
 /** Sound and voice settings. Saved on the phone with the rest of the app state. */
 export const DEFAULT_PREFS = Object.freeze({
   countdownStyle: 'voice',
@@ -14,6 +17,7 @@ export const DEFAULT_PREFS = Object.freeze({
   trayNotify: true, // show the running timer in the Android notification tray
   remoteListen: true, // keep listening for Captain/Claude starts while the app is in the background
   countdownOvertime: true,
+  rotation: 'auto',
 });
 
 export function normalizePrefs(prefs) {
@@ -31,5 +35,6 @@ export function normalizePrefs(prefs) {
     trayNotify: p.trayNotify !== undefined ? !!p.trayNotify : DEFAULT_PREFS.trayNotify,
     remoteListen: p.remoteListen !== undefined ? !!p.remoteListen : DEFAULT_PREFS.remoteListen,
     countdownOvertime: p.countdownOvertime !== undefined ? !!p.countdownOvertime : DEFAULT_PREFS.countdownOvertime,
+    rotation: ROTATION_MODES.includes(p.rotation) ? p.rotation : DEFAULT_PREFS.rotation,
   };
 }

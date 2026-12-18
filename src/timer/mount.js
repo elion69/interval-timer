@@ -97,9 +97,11 @@ export function mountTimer(container, options = {}) {
           <button type="button" class="go-iconbtn" data-testid="settings" aria-label="Settings"></button>
         </div>
       </header>
+      <div class="go-info">
       <div class="go-total" data-testid="total">00:00:00</div>
       <div class="go-caption" data-testid="caption"></div>
       <button type="button" class="go-note-banner" data-testid="activity-note-banner" aria-label="Change what you are doing" hidden></button>
+      </div>
       <div class="go-stage">
         <svg viewBox="0 0 340 340" aria-hidden="true">
           <circle cx="170" cy="170" r="124" fill="none" stroke="#262626" stroke-width="26"></circle>
@@ -123,6 +125,7 @@ export function mountTimer(container, options = {}) {
           </span>
         </button>
       </div>
+      <div class="go-lower">
       <button type="button" class="go-lapbtn" data-testid="lap" aria-label="Lap" hidden><span>LAP</span><b data-lap-count>0</b></button>
       <div class="go-laps" data-testid="laps" hidden></div>
       <div class="go-stack" data-testid="stack" hidden></div>
@@ -139,6 +142,7 @@ export function mountTimer(container, options = {}) {
         <button type="button" class="go-back1" data-testid="rewind" aria-label="Back one minute">${ICON.rewind}<span>1 min</span></button>
         <button type="button" class="go-primary" data-testid="toggle" aria-label="Start">${ICON.play}</button>
         <button type="button" data-testid="skip" aria-label="Skip to next phase">${ICON.skip}</button>
+      </div>
       </div>
       <div class="go-sr" data-testid="live" aria-live="polite"></div>
       <div class="go-backdrop" data-testid="backdrop">
@@ -280,6 +284,13 @@ export function mountTimer(container, options = {}) {
             <input type="range" class="go-volume" min="0" max="100" step="5" data-testid="pref-volume" aria-label="Volume">
           </div>
           <p class="go-note">While a timer is running, its sounds stay at this volume when a video or song is playing. The phone may pause or quiet that other audio until you stop or mute the timer.</p>
+          <span class="go-field-label">Screen rotation</span>
+          <div class="go-segment go-rotation" role="group" aria-label="Screen rotation" data-testid="pref-rotation">
+            <button type="button" data-rotation="auto" aria-pressed="true">Turn with phone</button>
+            <button type="button" data-rotation="portrait" aria-pressed="false">Upright</button>
+            <button type="button" data-rotation="landscape" aria-pressed="false">Sideways</button>
+          </div>
+          <p class="go-note">Turn with phone follows the phone's auto-rotate setting. Upright and Sideways hold the screen that way in the installed app.</p>
           <div class="go-switch-row go-pref-row">
             <span>Keep running with the screen off</span>
             <button type="button" class="go-switch" data-pref="keepAlive" data-testid="pref-keep-alive" role="switch" aria-checked="true" aria-label="Keep running with the screen off"><i></i></button>
@@ -1929,6 +1940,9 @@ export function mountTimer(container, options = {}) {
     for (const btn of soundSheet.querySelectorAll('[data-countdown]')) {
       btn.setAttribute('aria-pressed', String(prefs.countdownStyle === btn.dataset.countdown));
     }
+    for (const btn of soundSheet.querySelectorAll('[data-rotation]')) {
+      btn.setAttribute('aria-pressed', String(prefs.rotation === btn.dataset.rotation));
+    }
     const pct = Math.round(prefs.volume * 100);
     volumeInput.value = String(pct);
     volumeValue.textContent = `${pct}%`;
@@ -1948,6 +1962,21 @@ export function mountTimer(container, options = {}) {
     persist();
   }
 
+  /** Turn with the phone, or hold the screen upright or sideways (locks need the installed app). */
+  function applyRotation(mode = alerts.prefs.rotation) {
+    const orientation = globalThis.screen?.orientation;
+    if (!orientation) return;
+    try {
+      if (mode === 'portrait' || mode === 'landscape') {
+        const pending = orientation.lock?.(mode);
+        pending?.catch?.(() => {});
+      } else {
+        orientation.unlock?.();
+      }
+    } catch { /* not allowed here (plain browser tab) */ }
+  }
+  applyRotation();
+
   function setPref(patch) {
     alerts.setPrefs(patch);
     if (patch.countdownOvertime !== undefined) {
@@ -1959,6 +1988,7 @@ export function mountTimer(container, options = {}) {
     }
     keepAwake();
     refreshSchedule();
+    if (patch.rotation !== undefined) applyRotation(patch.rotation);
     if (patch.trayNotify && tray.permission === 'default') tray.ask().then(updateTray);
     else updateTray();
     paintSoundSheet();
@@ -1980,6 +2010,9 @@ export function mountTimer(container, options = {}) {
     draft = { ...draft, countdownOvertime: alerts.prefs.countdownOvertime !== false };
     showToast(alerts.prefs.countdownOvertime !== false ? 'Counts up after zero' : 'Stops at zero');
   });
+  for (const btn of soundSheet.querySelectorAll('[data-rotation]')) {
+    btn.addEventListener('click', () => setPref({ rotation: btn.dataset.rotation }));
+  }
   for (const btn of soundSheet.querySelectorAll('[data-countdown]')) {
     btn.addEventListener('click', () => {
       alerts.unlock();
