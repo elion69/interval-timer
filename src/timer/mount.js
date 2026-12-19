@@ -6,7 +6,7 @@ import { CALENDAR_SCOPE, enqueueCalendar, flushCalendarQueue, loadCalendarSettin
 import { createAlerts } from './audio.js';
 import { createWakeLock } from './wake.js';
 import { SOUND_CHOICES } from './sounds.js';
-import { createTray, clockIn } from './tray.js';
+import { createTray, clockIn, mediaInfo } from './tray.js';
 import { loadState, normalizeSaved, saveState } from './storage.js';
 import { BUILTIN_PRESETS, chipLabel, configsEqual, autoName, followName, mergePresets, orderPresets, shortFor } from './presets.js';
 import { digitsToMs, formatElapsedHMS, formatHMS, formatPart, formatPhase, formatStopwatch, msToDigits } from './format.js';
@@ -1600,7 +1600,36 @@ export function mountTimer(container, options = {}) {
     const ends = snap.totalRemainingMs != null ? ` · ends ${clockIn(snap.totalRemainingMs)}` : '';
     return `${name}: ${phase}${round}${ends}`;
   }
+  /* The big media card at the top of the pull-down shows the focused timer's round
+   * ("Round 5 of 10 · Work"), its end time, and the phase's progress. It is refreshed at
+   * every phase change, including with the screen locked, where nothing else redraws. */
+  let mediaTimer = 0;
+  function updateMedia() {
+    clearTimeout(mediaTimer);
+    mediaTimer = 0;
+    const active = rack.list().filter((session) => {
+      const status = session.timer.getSnapshot().status;
+      return status === 'running' || status === 'paused';
+    });
+    const session = active.find((item) => item.id === rack.focusId) || active[0];
+    if (!session) {
+      alerts.setMediaInfo(null);
+      return;
+    }
+    const snap = session.timer.getSnapshot();
+    const name = noteFor(session.id) || session.label || chipLabel(snap.config, presets());
+    alerts.setMediaInfo(mediaInfo(snap, name));
+    const left = snap.phase?.remainingMs;
+    if (snap.status === 'running' && snap.mode !== 'stopwatch' && snap.phase?.type !== 'overtime' && left > 0) {
+      mediaTimer = setTimeout(updateMedia, Math.min(left + 80, 30000));
+    }
+  }
   function updateTray() {
+    try {
+      updateMedia();
+    } catch {
+      /* the media card is a nicety */
+    }
     if (!alerts.prefs.trayNotify || !tray.allowed()) {
       tray.clear();
       return;

@@ -107,3 +107,43 @@ export function clockIn(ms, now = Date.now()) {
     return '';
   }
 }
+
+const PHASE_NAMES = { work: 'Work', rest: 'Rest', warmup: 'Warm-up', countdown: 'Countdown' };
+
+/**
+ * What the Android media card (the big player in the pull-down) shows for one timer:
+ * title "Round 5 of 10 · Work", artist "<name> · ends 8:41 AM", and the phase's own
+ * progress bar. Returns null when nothing is running.
+ */
+export function mediaInfo(snap, name = '', now = Date.now()) {
+  if (!snap || (snap.status !== 'running' && snap.status !== 'paused')) return null;
+  const paused = snap.status === 'paused';
+  let title;
+  let position = null;
+  if (snap.mode === 'stopwatch') {
+    title = 'Stopwatch';
+  } else if (snap.phase?.type === 'overtime') {
+    title = 'Done · counting up';
+  } else {
+    const type = snap.phase?.type;
+    const phase = PHASE_NAMES[type] || snap.phase?.label || 'Timer';
+    let round = '';
+    if (snap.mode !== 'countdown') {
+      if (type === 'warmup') round = snap.rounds ? `${snap.rounds} rounds` : '';
+      else round = snap.rounds ? `Round ${snap.round || 1} of ${snap.rounds}` : `Round ${snap.round || 1}`;
+    }
+    title = type === 'warmup' ? [phase, round].filter(Boolean).join(' · ') : [round, phase].filter(Boolean).join(' · ');
+    const durationMs = snap.phase?.durationMs || 0;
+    if (!paused && durationMs > 0) {
+      position = {
+        duration: durationMs / 1000,
+        position: Math.min(Math.max(0, snap.phase.elapsedMs || 0), durationMs) / 1000,
+        playbackRate: 1,
+      };
+    }
+  }
+  if (paused) title = `Paused · ${title}`;
+  const ends = !paused && snap.totalRemainingMs != null ? `ends ${clockIn(snap.totalRemainingMs, now)}` : '';
+  const artist = [name, ends].filter(Boolean).join(' · ') || 'Interval Timer';
+  return { title, artist, album: 'Interval Timer', position };
+}

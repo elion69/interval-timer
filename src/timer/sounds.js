@@ -345,19 +345,45 @@ function claimAudioSession(active) {
   }
 }
 
+const DEFAULT_MEDIA = { title: 'Interval Timer', artist: 'Timer running', album: '' };
+let mediaInfo = null;
+let mediaActive = false;
+let mediaKey = '';
+
+/**
+ * What the Android media card shows (round, phase, end time, phase progress).
+ * Pass null to go back to the plain "Interval Timer · Timer running".
+ */
+export function setMediaInfo(info) {
+  mediaInfo = info || null;
+  if (mediaActive) publishMediaSession(true);
+}
+
 function publishMediaSession(active) {
+  mediaActive = !!active;
   const session = typeof navigator !== 'undefined' ? navigator.mediaSession : undefined;
   if (!session) return;
   try {
     if (!active) {
+      mediaKey = '';
       session.playbackState = 'none';
       session.metadata = null;
+      try { session.setPositionState?.(); } catch { /* nothing to clear */ }
       return;
     }
-    if (typeof MediaMetadata === 'function') {
-      session.metadata = new MediaMetadata({ title: 'Interval Timer', artist: 'Timer running' });
+    const info = mediaInfo || DEFAULT_MEDIA;
+    const key = `${info.title}\n${info.artist}\n${info.album}`;
+    if (typeof MediaMetadata === 'function' && (key !== mediaKey || !session.metadata)) {
+      session.metadata = new MediaMetadata({ title: info.title, artist: info.artist || '', album: info.album || '' });
+      mediaKey = key;
     }
     session.playbackState = 'playing';
+    try {
+      if (info.position && info.position.duration > 0) session.setPositionState?.(info.position);
+      else session.setPositionState?.();
+    } catch {
+      /* this browser has no position state */
+    }
   } catch {
     /* ignore */
   }

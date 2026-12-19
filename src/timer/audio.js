@@ -3,7 +3,7 @@
  * and a quiet keep-alive so the timer keeps running with the screen off.
  */
 
-import { createFocusHold, createKeepAlive, createOutput, playFinish, playSound, playTick } from './sounds.js';
+import { createFocusHold, createKeepAlive, createOutput, playFinish, playSound, playTick, setMediaInfo } from './sounds.js';
 import { createVoice, roundPhrase } from './voice.js';
 import { DEFAULT_PREFS, normalizePrefs } from './prefs.js';
 import { cuesBetween } from './timeline.js';
@@ -561,6 +561,10 @@ export function createAlerts(initialPrefs = DEFAULT_PREFS) {
       });
     },
     play,
+    /** Round, phase and end time for the Android media card in the pull-down. */
+    setMediaInfo(info) {
+      setMediaInfo(info);
+    },
     close() {
       cancelSchedule();
       clearTimeout(previewTimer);
