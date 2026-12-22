@@ -345,6 +345,20 @@ function claimAudioSession(active) {
   }
 }
 
+/**
+ * Tell the browser this page plays alongside other apps. Where the audio
+ * session API is missing (most Android Chrome today), Web Audio already
+ * behaves this way because it never requests audio focus.
+ */
+export function mixWithOthers() {
+  try {
+    const session = typeof navigator !== 'undefined' ? navigator.audioSession : null;
+    if (session && session.type !== 'ambient') session.type = 'ambient';
+  } catch {
+    /* unsupported */
+  }
+}
+
 const DEFAULT_MEDIA = { title: 'Interval Timer', artist: 'Timer running', album: '' };
 let mediaInfo = null;
 let mediaActive = false;

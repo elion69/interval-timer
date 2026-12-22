@@ -17,6 +17,7 @@ export const DEFAULT_PREFS = Object.freeze({
   trayNotify: true, // show the running timer in the Android notification tray
   remoteListen: true, // keep listening for Captain/Claude starts while the app is in the background
   countdownOvertime: true,
+  takeSpeaker: false, // off: play alongside other apps. on: claim the speaker, which pauses them
   rotation: 'auto',
 });
 
@@ -35,6 +36,7 @@ export function normalizePrefs(prefs) {
     trayNotify: p.trayNotify !== undefined ? !!p.trayNotify : DEFAULT_PREFS.trayNotify,
     remoteListen: p.remoteListen !== undefined ? !!p.remoteListen : DEFAULT_PREFS.remoteListen,
     countdownOvertime: p.countdownOvertime !== undefined ? !!p.countdownOvertime : DEFAULT_PREFS.countdownOvertime,
+    takeSpeaker: p.takeSpeaker !== undefined ? !!p.takeSpeaker : DEFAULT_PREFS.takeSpeaker,
     rotation: ROTATION_MODES.includes(p.rotation) ? p.rotation : DEFAULT_PREFS.rotation,
   };
 }

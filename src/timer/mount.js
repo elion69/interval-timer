@@ -283,7 +283,11 @@ export function mountTimer(container, options = {}) {
             <span class="go-field-label">Volume <b data-testid="volume-value">85%</b></span>
             <input type="range" class="go-volume" min="0" max="100" step="5" data-testid="pref-volume" aria-label="Volume">
           </div>
-          <p class="go-note">While a timer is running, its sounds stay at this volume when a video or song is playing. The phone may pause or quiet that other audio until you stop or mute the timer.</p>
+          <div class="go-switch-row go-pref-row">
+            <span>Pause other audio while a timer runs</span>
+            <button type="button" class="go-switch" data-pref="takeSpeaker" data-testid="pref-take-speaker" role="switch" aria-checked="false" aria-label="Pause other audio while a timer runs"><i></i></button>
+          </div>
+          <p class="go-note">Off: the count plays on top of Instagram, YouTube or music and they keep going. On: the timer takes the speaker, so other apps may pause or get quieter.</p>
           <span class="go-field-label">Screen rotation</span>
           <div class="go-segment go-rotation" role="group" aria-label="Screen rotation" data-testid="pref-rotation">
             <button type="button" data-rotation="auto" aria-pressed="true">Turn with phone</button>

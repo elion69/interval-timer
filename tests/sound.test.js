@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { planCue, createEndGate, scheduleElapsed } from '../src/timer/audio.js';
+import { planCue, createEndGate, scheduleElapsed, shouldTakeSpeaker } from '../src/timer/audio.js';
 import { roundPhrase } from '../src/timer/voice.js';
 import { DEFAULT_PREFS, normalizePrefs } from '../src/timer/prefs.js';
 import { normalizeSaved } from '../src/timer/storage.js';
@@ -155,4 +155,12 @@ test('deleted built-in presets are remembered', () => {
   const saved = normalizeSaved({ hiddenBuiltins: ['tabata', 'tabata', 5] });
   assert.deepEqual(saved.hiddenBuiltins, ['tabata']);
   assert.deepEqual(normalizeSaved(null).hiddenBuiltins, []);
+});
+
+test('the timer plays alongside other apps unless told to take the speaker', () => {
+  assert.equal(shouldTakeSpeaker(normalizePrefs({}), true), false);
+  // Phones with settings saved before this switch existed also get the mixing behaviour.
+  assert.equal(shouldTakeSpeaker(normalizeSaved({ prefs: { volume: 0.5 } }).prefs, true), false);
+  assert.equal(shouldTakeSpeaker(normalizePrefs({ takeSpeaker: true }), true), true);
+  assert.equal(shouldTakeSpeaker(normalizePrefs({ takeSpeaker: true }), false), false);
 });

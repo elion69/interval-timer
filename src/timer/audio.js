@@ -3,7 +3,7 @@
  * and a quiet keep-alive so the timer keeps running with the screen off.
  */
 
-import { createFocusHold, createKeepAlive, createOutput, playFinish, playSound, playTick, setMediaInfo } from './sounds.js';
+import { createFocusHold, mixWithOthers, createKeepAlive, createOutput, playFinish, playSound, playTick, setMediaInfo } from './sounds.js';
 import { createVoice, roundPhrase } from './voice.js';
 import { DEFAULT_PREFS, normalizePrefs } from './prefs.js';
 import { cuesBetween } from './timeline.js';
@@ -156,6 +156,14 @@ export function scheduleElapsed(snap) {
   return base;
 }
 
+/**
+ * Audio focus pauses whatever else is playing (Instagram, YouTube, music), so
+ * the timer only asks for it when Lorn has switched that on.
+ */
+export function shouldTakeSpeaker(prefs, audible) {
+  return !!(prefs?.takeSpeaker && audible);
+}
+
 function vibrate(pattern) {
   try {
     if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
@@ -276,7 +284,8 @@ export function createAlerts(initialPrefs = DEFAULT_PREFS) {
     // Mute, or the volume slider at zero, is silence: give the speaker back.
     // A preview can still take it for a few seconds so the test is audible.
     const cues = sound && prefs.volume > 0 && timersAudible;
-    focus.setWanted(cues || previewing);
+    focus.setWanted(shouldTakeSpeaker(prefs, cues || previewing));
+    if (!prefs.takeSpeaker) mixWithOthers();
   }
 
   function holdFor(ms) {
