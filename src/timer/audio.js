@@ -157,8 +157,9 @@ export function scheduleElapsed(snap) {
 }
 
 /**
- * Audio focus pauses whatever else is playing (Instagram, YouTube, music), so
- * the timer only asks for it when Lorn has switched that on.
+ * Holding audio focus pauses whatever else is playing (Instagram, YouTube, music),
+ * so the timer only holds it when Lorn has switched that on. Otherwise it shares:
+ * see createFocusHold.
  */
 export function shouldTakeSpeaker(prefs, audible) {
   return !!(prefs?.takeSpeaker && audible);
@@ -284,8 +285,14 @@ export function createAlerts(initialPrefs = DEFAULT_PREFS) {
     // Mute, or the volume slider at zero, is silence: give the speaker back.
     // A preview can still take it for a few seconds so the test is audible.
     const cues = sound && prefs.volume > 0 && timersAudible;
-    focus.setWanted(shouldTakeSpeaker(prefs, cues || previewing));
-    if (!prefs.takeSpeaker) mixWithOthers();
+    if (shouldTakeSpeaker(prefs, true)) {
+      focus.setWanted(cues || previewing);
+      return;
+    }
+    // Sharing: hold only the media card, for the whole run. Previews never need it.
+    // A muted timer doesn't ask for the speaker, but keeps a card it already has.
+    focus.setWanted(timersAudible && (cues || focus.claimed), { share: true });
+    mixWithOthers();
   }
 
   function holdFor(ms) {
@@ -442,7 +449,8 @@ export function createAlerts(initialPrefs = DEFAULT_PREFS) {
         sched.buses.delete(k);
       }
     }
-    const to = elapsed + HORIZON_MS;
+    // Always reach the end of the current phase, however long it is.
+    const to = elapsed + Math.max(HORIZON_MS, (snap.phase?.remainingMs || 0) + 1000);
     if (to <= sched.until) return;
     for (const event of cuesBetween(snap.config, sched.until, to)) {
       if (overtime && event.cue.kind !== 'complete') continue;

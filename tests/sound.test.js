@@ -4,7 +4,7 @@ import { planCue, createEndGate, scheduleElapsed, shouldTakeSpeaker } from '../s
 import { roundPhrase } from '../src/timer/voice.js';
 import { DEFAULT_PREFS, normalizePrefs } from '../src/timer/prefs.js';
 import { normalizeSaved } from '../src/timer/storage.js';
-import { AUDIO_SESSION_TYPE, FOCUS_LOOP_SECONDS, PERSISTENT_MEDIA_AFTER_SECONDS, SOUND_CHOICES, createFocusHold, focusLoopWav, wavDurationSeconds } from '../src/timer/sounds.js';
+import { AUDIO_SESSION_TYPE, CHROME_SILENCE_DBFS, KEEP_ALIVE_GAIN, FOCUS_LOOP_SECONDS, PERSISTENT_MEDIA_AFTER_SECONDS, SOUND_CHOICES, createFocusHold, focusLoopWav, wavDurationSeconds } from '../src/timer/sounds.js';
 
 const work = (round) => ({ kind: 'phase', phase: { type: 'work', round } });
 
@@ -163,4 +163,98 @@ test('the timer plays alongside other apps unless told to take the speaker', () 
   assert.equal(shouldTakeSpeaker(normalizeSaved({ prefs: { volume: 0.5 } }).prefs, true), false);
   assert.equal(shouldTakeSpeaker(normalizePrefs({ takeSpeaker: true }), true), true);
   assert.equal(shouldTakeSpeaker(normalizePrefs({ takeSpeaker: true }), false), false);
+});
+
+/** A stand-in for the phone: an <audio> element, the page's visibility, and Android's media card. */
+function fakePhone() {
+  const saved = ['Audio', 'document', 'navigator', 'MediaMetadata'].map((k) => [k, Object.getOwnPropertyDescriptor(globalThis, k)]);
+  const phone = { plays: 0, el: null, handlers: {}, listeners: {}, session: { playbackState: 'none', metadata: null } };
+  phone.session.setActionHandler = (name, fn) => { phone.handlers[name] = fn; };
+  phone.session.setPositionState = () => {};
+  class FakeAudio extends EventTarget {
+    constructor() { super(); this.paused = true; this.currentTime = 0; this.readyState = 4; this.duration = FOCUS_LOOP_SECONDS; phone.el = this; }
+    setAttribute() {}
+    removeAttribute() {}
+    load() {}
+    play() { phone.plays += 1; this.paused = false; this.currentTime = 1; this.dispatchEvent(new Event('playing')); return Promise.resolve(); }
+    pause() { if (this.paused) return; this.paused = true; this.dispatchEvent(new Event('pause')); }
+  }
+  const doc = new EventTarget();
+  doc.visibilityState = 'visible';
+  const set = (k, value) => Object.defineProperty(globalThis, k, { value, configurable: true, writable: true });
+  set('Audio', FakeAudio);
+  set('document', doc);
+  set('navigator', { mediaSession: phone.session });
+  set('MediaMetadata', class { constructor(m) { Object.assign(this, m); } });
+  phone.show = (state) => { doc.visibilityState = state; doc.dispatchEvent(new Event('visibilitychange')); };
+  phone.restore = () => saved.forEach(([k, d]) => (d ? Object.defineProperty(globalThis, k, d) : delete globalThis[k]));
+  return phone;
+}
+
+test('sharing: a video taking the speaker keeps it, and the card stays up', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const phone = fakePhone();
+  t.after(() => phone.restore());
+  const hold = createFocusHold();
+  hold.setWanted(true, { share: true });
+  assert.equal(phone.plays, 1);
+  assert.equal(phone.session.playbackState, 'playing');
+  phone.show('hidden');
+  phone.el.pause(); // Chrome pauses our clip when Instagram takes the speaker
+  assert.equal(phone.session.playbackState, 'playing', 'this is what keeps the timer alive in the background');
+  hold.setWanted(true, { share: true }); // every cue comes through here
+  hold.kick();
+  phone.handlers.pause();
+  t.mock.timers.tick(60_000);
+  phone.show('visible');
+  assert.equal(phone.plays, 1, 'asking for the speaker again would pause the video');
+  hold.close();
+});
+
+test('sharing: the next run revives the card without asking for the speaker', (t) => {
+  const phone = fakePhone();
+  t.after(() => phone.restore());
+  const hold = createFocusHold();
+  hold.setWanted(true, { share: true });
+  hold.setWanted(false, { share: true });
+  assert.equal(phone.session.playbackState, 'paused');
+  hold.setWanted(true, { share: true });
+  assert.equal(phone.session.playbackState, 'playing');
+  assert.equal(phone.plays, 1);
+  // Swiped away between runs: the card is gone, so the next start makes a new one.
+  hold.setWanted(false, { share: true });
+  phone.handlers.stop();
+  hold.setWanted(true, { share: true });
+  assert.equal(phone.plays, 2);
+  hold.close();
+});
+
+test('sharing: a start that arrives while another app is in front never takes the speaker', (t) => {
+  const phone = fakePhone();
+  t.after(() => phone.restore());
+  phone.show('hidden');
+  const hold = createFocusHold();
+  hold.setWanted(true, { share: true });
+  assert.equal(phone.plays, 0);
+  phone.show('visible');
+  assert.equal(phone.plays, 1);
+  hold.close();
+});
+
+test('exclusive: the timer takes the speaker back', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const phone = fakePhone();
+  t.after(() => phone.restore());
+  const hold = createFocusHold();
+  hold.setWanted(true);
+  phone.el.pause();
+  t.mock.timers.tick(2000);
+  assert.equal(phone.plays, 2);
+  hold.close();
+});
+
+test('the keep-alive tone is loud enough that Chrome does not call the page silent', () => {
+  const dbfs = 20 * Math.log10(KEEP_ALIVE_GAIN / Math.SQRT2);
+  assert.ok(dbfs > CHROME_SILENCE_DBFS + 6, `${dbfs}`);
+  assert.ok(dbfs < -55, `${dbfs}`);
 });

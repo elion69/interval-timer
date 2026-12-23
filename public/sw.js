@@ -1,4 +1,4 @@
-const CACHE = 'interval-timer-v37';
+const CACHE = 'interval-timer-v38';
 const scopeURL = new URL('./', self.location);
 const scoped = (path) => new URL(path, scopeURL).href;
 const SHELL = [

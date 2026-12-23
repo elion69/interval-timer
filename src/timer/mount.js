@@ -287,7 +287,7 @@ export function mountTimer(container, options = {}) {
             <span>Pause other audio while a timer runs</span>
             <button type="button" class="go-switch" data-pref="takeSpeaker" data-testid="pref-take-speaker" role="switch" aria-checked="false" aria-label="Pause other audio while a timer runs"><i></i></button>
           </div>
-          <p class="go-note">Off: the count plays on top of Instagram, YouTube or music and they keep going. On: the timer takes the speaker, so other apps may pause or get quieter.</p>
+          <p class="go-note">Off: the count plays on top of Instagram, YouTube or music and they keep going. Music that is already playing may pause once, at your first Start; press play and it keeps going. On: the timer holds the speaker, so other apps may pause or get quieter.</p>
           <span class="go-field-label">Screen rotation</span>
           <div class="go-segment go-rotation" role="group" aria-label="Screen rotation" data-testid="pref-rotation">
             <button type="button" data-rotation="auto" aria-pressed="true">Turn with phone</button>

@@ -235,11 +235,16 @@ export function createOutput(ctx, volume = 0.9) {
   return { input: master, setVolume };
 }
 
+/** Chrome counts a page as silent below this level, and freezes silent pages after 5 minutes in the background. */
+export const CHROME_SILENCE_DBFS = -72.25;
+export const KEEP_ALIVE_HZ = 30;
+export const KEEP_ALIVE_GAIN = 0.0011; // about -62 dBFS
+
 /**
- * A barely-there noise bed (about -60 dB) that keeps Chrome treating the page as
- * "playing audio" while the screen is off, so the timer keeps firing on time.
- * It plays through Web Audio, not a media element, so it doesn't grab the
- * phone's media session and stop your music.
+ * A 30 Hz tone at about -62 dBFS: too low and too quiet to hear, but loud enough
+ * for Chrome to count the page as playing audio, so it isn't frozen in the
+ * background. (The noise bed it replaces measured about -80 dBFS, which Chrome
+ * treats as silence.) It plays through Web Audio, so it never asks for the speaker.
  */
 export function createKeepAlive(ctx) {
   let src = null;
@@ -248,15 +253,11 @@ export function createKeepAlive(ctx) {
     start() {
       if (src) return;
       gain = ctx.createGain();
-      gain.gain.value = 0.0012;
-      const lp = ctx.createBiquadFilter();
-      lp.type = 'lowpass';
-      lp.frequency.value = 400;
-      src = ctx.createBufferSource();
-      src.buffer = noiseBuffer(ctx);
-      src.loop = true;
-      src.connect(lp);
-      lp.connect(gain);
+      gain.gain.value = KEEP_ALIVE_GAIN;
+      src = ctx.createOscillator();
+      src.type = 'sine';
+      src.frequency.value = KEEP_ALIVE_HZ;
+      src.connect(gain);
       gain.connect(ctx.destination);
       src.start();
     },
@@ -360,9 +361,11 @@ export function mixWithOthers() {
 }
 
 const DEFAULT_MEDIA = { title: 'Interval Timer', artist: 'Timer running', album: '' };
+const RESTING_MEDIA = { title: 'Interval Timer', artist: 'Ready', album: '' };
 let mediaInfo = null;
 let mediaActive = false;
 let mediaKey = '';
+let mediaResting = false;
 
 /**
  * What the Android media card shows (round, phase, end time, phase progress).
@@ -371,29 +374,32 @@ let mediaKey = '';
 export function setMediaInfo(info) {
   mediaInfo = info || null;
   if (mediaActive) publishMediaSession(true);
+  else if (mediaResting) publishMediaSession(false, true);
 }
 
-function publishMediaSession(active) {
+/** `resting`: nothing is running, but keep the card (shown as paused) for the next start. */
+function publishMediaSession(active, resting = false) {
   mediaActive = !!active;
+  mediaResting = !active && resting;
   const session = typeof navigator !== 'undefined' ? navigator.mediaSession : undefined;
   if (!session) return;
   try {
-    if (!active) {
+    if (!active && !resting) {
       mediaKey = '';
       session.playbackState = 'none';
       session.metadata = null;
       try { session.setPositionState?.(); } catch { /* nothing to clear */ }
       return;
     }
-    const info = mediaInfo || DEFAULT_MEDIA;
+    const info = mediaInfo || (active ? DEFAULT_MEDIA : RESTING_MEDIA);
     const key = `${info.title}\n${info.artist}\n${info.album}`;
     if (typeof MediaMetadata === 'function' && (key !== mediaKey || !session.metadata)) {
       session.metadata = new MediaMetadata({ title: info.title, artist: info.artist || '', album: info.album || '' });
       mediaKey = key;
     }
-    session.playbackState = 'playing';
+    session.playbackState = active ? 'playing' : 'paused';
     try {
-      if (info.position && info.position.duration > 0) session.setPositionState?.(info.position);
+      if (active && info.position && info.position.duration > 0) session.setPositionState?.(info.position);
       else session.setPositionState?.();
     } catch {
       /* this browser has no position state */
@@ -404,11 +410,25 @@ function publishMediaSession(active) {
 }
 
 /**
- * Holds audio focus for as long as the timer wants to be heard.
+ * Keeps the timer's media card up, which is what lets Android run the page and
+ * play its sound while another app is in front. (Android 17 mutes, and older
+ * versions freeze, an app in the background that has no foreground service, and
+ * Chrome only runs one while a page has an active media card.)
+ *
+ * Two modes:
+ * - share: ask for the speaker ONCE, from the tap that starts the first timer,
+ *   and never again. When Instagram or a video then takes the speaker, Chrome
+ *   pauses our silent clip but keeps the card, because the page still declares
+ *   playbackState "playing". The cues are Web Audio, which plays alongside.
+ *   Asking again (at a cue, on a retry, on coming back) is what pauses videos.
+ * - exclusive (share: false): hold the speaker, and take it back if it's lost.
+ *
  * Safe to construct where there is no <audio> element (tests, embedders).
  */
 export function createFocusHold({ onPlaying } = {}) {
   let wanted = false;
+  let share = false;
+  let claimed = false; // the media card exists; in share mode nothing more is ever asked for
   let started = false;
   let el = null;
   let url = null;
@@ -416,6 +436,26 @@ export function createFocusHold({ onPlaying } = {}) {
   let arming = false;
   let onVisibility = null;
   let onSession = null;
+
+  function hidden() {
+    return typeof document !== 'undefined' && document.visibilityState === 'hidden';
+  }
+
+  /** In share mode the speaker may be asked for once, and only while the timer is on screen. */
+  function mayPlay() {
+    return wanted && (!share || (!claimed && !hidden()));
+  }
+
+  /** The card was swiped away while nothing ran: the next start has to make a new one. */
+  function watchSwipe(on) {
+    try {
+      navigator.mediaSession?.setActionHandler?.('stop', on ? () => {
+        if (!wanted) claimed = false;
+      } : null);
+    } catch {
+      /* this browser has no stop action */
+    }
+  }
 
   function clearRetry() {
     if (retryTimer) {
@@ -448,12 +488,18 @@ export function createFocusHold({ onPlaying } = {}) {
     el.src = url;
     el.addEventListener('playing', () => {
       started = true;
+      claimed = true;
       arming = false;
       clearRetry();
       publishMediaSession(true);
       onPlaying?.();
     });
     el.addEventListener('pause', () => {
+      if (share) {
+        // Another app took the speaker. Leave it alone, and keep our card up.
+        if (wanted) publishMediaSession(true);
+        return;
+      }
       // The system took focus (a video, a call). Take it back while a timer
       // is still supposed to be heard. stop() clears `started` first so this
       // does not fight our own pause.
@@ -483,8 +529,9 @@ export function createFocusHold({ onPlaying } = {}) {
   }
 
   function startPlayback() {
+    if (!mayPlay()) return;
     const node = element();
-    if (!node || !wanted) return;
+    if (!node) return;
     if (!node.paused && !node.ended && node.currentTime > 0) return;
     let pending;
     try {
@@ -502,8 +549,8 @@ export function createFocusHold({ onPlaying } = {}) {
   }
 
   function play() {
-    if (!wanted) return;
-    claimAudioSession(true);
+    if (!mayPlay()) return;
+    if (!share) claimAudioSession(true);
     const node = element();
     if (!node) return;
     const known = Number.isFinite(node.duration) && node.duration > PERSISTENT_MEDIA_AFTER_SECONDS;
@@ -529,8 +576,14 @@ export function createFocusHold({ onPlaying } = {}) {
     started = false;
     arming = false;
     try { el?.pause(); } catch { /* already stopped */ }
+    if (share && claimed) {
+      publishMediaSession(false, true);
+      watchSwipe(true);
+      return;
+    }
+    claimed = false;
     publishMediaSession(false);
-    claimAudioSession(false);
+    if (!share) claimAudioSession(false);
   }
 
   function listen() {
@@ -568,16 +621,24 @@ export function createFocusHold({ onPlaying } = {}) {
   }
 
   return {
-    setWanted(on) {
+    setWanted(on, { share: nextShare = false } = {}) {
       const next = !!on;
+      share = !!nextShare;
       if (next) listen();
       if (next === wanted) {
         if (next) play();
         return;
       }
       wanted = next;
-      if (wanted) play();
-      else stop();
+      if (!wanted) {
+        stop();
+        return;
+      }
+      watchSwipe(false);
+      // The card from an earlier start is still there: declaring "playing" revives
+      // it without asking for the speaker again.
+      if (share && claimed) publishMediaSession(true);
+      play();
     },
     /** Call from a tap so a previously blocked play() can start. */
     kick() {
@@ -585,6 +646,7 @@ export function createFocusHold({ onPlaying } = {}) {
     },
     close() {
       wanted = false;
+      claimed = false;
       stop();
       unlisten();
       try {
@@ -599,6 +661,9 @@ export function createFocusHold({ onPlaying } = {}) {
     },
     get wanted() {
       return wanted;
+    },
+    get claimed() {
+      return claimed;
     },
   };
 }
